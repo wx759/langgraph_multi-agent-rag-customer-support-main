@@ -1,7 +1,7 @@
 import argparse
 from pathlib import Path
 
-from vectorizer.app.core.settings import get_settings
+from customer_support_chat.app.core.settings import get_settings
 
 from .bm25 import BM25Retriever
 from .clients import embedding_client, qdrant_client

@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from vectorizer.app.core.settings import get_settings
+from customer_support_chat.app.core.settings import get_settings
 
 from .clients import embedding_client, qdrant_client
 from .config import (

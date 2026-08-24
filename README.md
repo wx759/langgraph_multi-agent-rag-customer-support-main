@@ -33,7 +33,7 @@ Router 输出 `route`、`intent`、`domain`、`complexity`、`confidence` 和 `r
 - `rag_baseline/index_dense.py`：将文档和统一 Metadata 写入远端 Qdrant。
 - `web_app/app/main.py`：Web 对话及批准/拒绝接口。
 
-旧的领域 Assistant 文件仍保留用于代码对照，但 `langgraph.json` 只加载新的统一图，它们不再参与主流程。
+旧的领域 Agent、handoff、GoHumanLoop 适配器及重复向量化服务已经删除；`langgraph.json` 只加载新的统一图。
 
 ## 环境要求
 

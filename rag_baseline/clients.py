@@ -1,7 +1,7 @@
 from langchain_openai import OpenAIEmbeddings
 from qdrant_client import QdrantClient
 
-from vectorizer.app.core.settings import get_settings
+from customer_support_chat.app.core.settings import get_settings
 
 
 def embedding_client() -> OpenAIEmbeddings:

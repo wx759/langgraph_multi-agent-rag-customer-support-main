@@ -3,7 +3,7 @@ import uuid
 
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
-from vectorizer.app.core.settings import get_settings
+from customer_support_chat.app.core.settings import get_settings
 
 from .clients import embedding_client, qdrant_client
 from .config import CHUNK_OVERLAP, CHUNK_SIZE, COLLECTION_NAME
