@@ -106,9 +106,9 @@
     <div class="nav-label">服务能力</div>
     <nav class="nav">
       <div class="nav-item active"><span class="nav-icon">⌁</span><span class="nav-text">智能对话</span></div>
-      <div class="nav-item"><span class="nav-icon">✈</span><span class="nav-text">航班服务</span></div>
-      <div class="nav-item"><span class="nav-icon">▣</span><span class="nav-text">酒店预订</span></div>
-      <div class="nav-item"><span class="nav-icon">◈</span><span class="nav-text">租车服务</span></div>
+      <div class="nav-item"><span class="nav-icon">✈</span><span class="nav-text">航班政策</span></div>
+      <div class="nav-item"><span class="nav-icon">▣</span><span class="nav-text">酒店政策</span></div>
+      <div class="nav-item"><span class="nav-icon">◈</span><span class="nav-text">租车政策</span></div>
       <div class="nav-item"><span class="nav-icon">⌖</span><span class="nav-text">行程推荐</span></div>
     </nav>
     <div class="status"><strong><span class="dot"></span>服务运行正常</strong><p>AI 助手与知识库已连接</p></div>
@@ -125,10 +125,10 @@
         <div id="welcome" class="welcome">
           <div class="welcome-icon">✦</div>
           <h1>今天需要什么帮助？</h1>
-          <p>查询航班与预订、了解酒店和租车服务，或从政策知识库中获得有依据的旅行建议。</p>
+          <p>从政策知识库获得有依据的旅行建议；管理员可使用 /admin 命令治理知识文档。</p>
           <div class="prompts">
-            <button class="prompt" data-prompt="帮我查询可用的航班信息"><b>✈</b><span>查询近期可用航班</span></button>
-            <button class="prompt" data-prompt="介绍一下酒店预订和修改服务"><b>▣</b><span>了解酒店预订服务</span></button>
+            <button class="prompt" data-prompt="国际航班改签规则是什么？"><b>✈</b><span>查询航班改签政策</span></button>
+            <button class="prompt" data-prompt="酒店取消政策有哪些限制？"><b>▣</b><span>了解酒店取消政策</span></button>
             <button class="prompt" data-prompt="推荐一些适合旅行的活动和行程"><b>⌖</b><span>获取目的地行程灵感</span></button>
             <button class="prompt" data-prompt="我可以修改或取消已有预订吗？"><b>?</b><span>咨询预订变更政策</span></button>
           </div>
@@ -139,24 +139,25 @@
       <div class="composer-area"><div class="composer-inner">
         <div class="loading" id="loading-indicator"><div class="dots"><i></i><i></i><i></i></div>正在思考并查询相关信息…</div>
         <div class="composer"><input id="user-input" maxlength="2000" autocomplete="off" placeholder="输入你的旅行问题…" aria-label="消息内容"><button id="send-btn" aria-label="发送消息">➤</button></div>
-        <div class="note">AI 生成内容仅供参考，涉及预订变更时会再次向你确认</div>
+        <div class="note">AI 回答只依据知识库证据；知识库写操作必须经过管理员审批</div>
       </div></div>
     </section>
   </div>
 </main>
 
 <div id="pending-action-modal" class="modal" role="dialog" aria-modal="true">
-  <div class="modal-card"><div class="modal-icon">!</div><h3>需要你的确认</h3><p>助手准备执行一项可能影响预订的操作，请核对详情后选择。</p><div id="pending-action-details"></div><div class="modal-actions"><button class="reject" onclick="rejectAction()">暂不执行</button><button class="reject" onclick="modifyAction()">修改参数</button><button class="approve" onclick="approveAction()">确认执行</button></div></div>
+  <div class="modal-card"><div class="modal-icon">!</div><h3>需要管理员确认</h3><p>该操作将修改远端 Qdrant 知识库，请核对文档、版本、Metadata 和 Chunk 数。</p><div id="pending-action-details"></div><div class="modal-actions"><button class="reject" onclick="rejectAction()">暂不执行</button><button class="reject" onclick="modifyAction()">修改参数</button><button class="approve" onclick="approveAction()">确认执行</button></div></div>
 </div>
 
 <script>
   const messages=document.querySelector('#chat-messages .conversation'),welcome=document.getElementById('welcome'),input=document.getElementById('user-input'),send=document.getElementById('send-btn'),loading=document.getElementById('loading-indicator'),modal=document.getElementById('pending-action-modal'),details=document.getElementById('pending-action-details');
   function addMessage(who,text){welcome.style.display='none';const row=document.createElement('div');row.className=`msg ${who}`;if(who!=='user'){const av=document.createElement('div');av.className='msg-avatar';av.textContent='✦';row.append(av)}const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=text;row.append(bubble);messages.append(row);messages.parentElement.scrollTop=messages.parentElement.scrollHeight}
-  async function sendMessage(prefill){const text=(prefill||input.value).trim();if(!text||send.disabled)return;input.disabled=send.disabled=true;loading.style.display='flex';addMessage('user',text);input.value='';try{const res=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text})}),data=await res.json();if(!res.ok||data.error)throw new Error(data.error||'请求失败');addMessage('assistant',data.response);checkPendingAction()}catch(e){addMessage('assistant',`抱歉，请求暂时没有成功。${e.message?' '+e.message:''}`)}finally{input.disabled=send.disabled=false;loading.style.display='none';input.focus()}}
+  let adminToken=sessionStorage.getItem('knowledgeAdminToken')||'';function getAdminToken(){if(!adminToken){adminToken=prompt('请输入 KNOWLEDGE_ADMIN_TOKEN')||'';if(adminToken)sessionStorage.setItem('knowledgeAdminToken',adminToken)}return adminToken}
+  async function sendMessage(prefill){const text=(prefill||input.value).trim();if(!text||send.disabled)return;const isAdmin=text.startsWith('/admin '),message=isAdmin?text.slice(7).trim():text,url=isAdmin?'/admin/chat':'/chat',headers={'Content-Type':'application/json'};if(isAdmin)headers['X-Admin-Token']=getAdminToken();input.disabled=send.disabled=true;loading.style.display='flex';addMessage('user',text);input.value='';try{const res=await fetch(url,{method:'POST',headers,body:JSON.stringify({message})}),data=await res.json();if(!res.ok||data.error||data.detail)throw new Error(data.error||data.detail||'请求失败');addMessage('assistant',data.response);checkPendingAction()}catch(e){addMessage('assistant',`抱歉，请求暂时没有成功。${e.message?' '+e.message:''}`)}finally{input.disabled=send.disabled=false;loading.style.display='none';input.focus()}}
   function showAction(action){details.replaceChildren();if(action.summary){const p=document.createElement('p');p.textContent=action.summary;details.append(p)}const ul=document.createElement('ul');if(action.action){const li=document.createElement('li'),b=document.createElement('b');b.textContent=action.action;li.append(b,document.createTextNode(`：${JSON.stringify(action.parameters||{})}`));ul.append(li)}(action.tool_calls||[]).forEach(t=>{const li=document.createElement('li'),b=document.createElement('b');b.textContent=t.name;li.append(b,document.createTextNode(`：${JSON.stringify(t.args)}`));ul.append(li)});details.append(ul);modal.style.display='flex'}
   async function checkPendingAction(){try{const data=await fetch('/pending-action').then(r=>r.json());if(data.pending_action)showAction(data.pending_action)}catch(e){console.warn(e)}}
-  async function decision(url){try{const data=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision:url.includes('approve')?'approve':'reject'})}).then(r=>r.json());modal.style.display='none';addMessage('assistant',data.error?`操作未完成：${data.error}`:data.response)}catch{addMessage('assistant','处理确认操作时发生错误，请稍后重试。')}}
-  const approveAction=()=>decision('/approve-action'),rejectAction=()=>decision('/reject-action');async function modifyAction(){const raw=prompt('请输入需要替换的参数 JSON，例如：{"new_flight_id": 42}');if(!raw)return;try{const parameters=JSON.parse(raw),data=await fetch('/modify-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({parameters})}).then(r=>r.json());addMessage('assistant',data.response||data.error);modal.style.display='none';checkPendingAction()}catch(e){addMessage('assistant','参数必须是有效的 JSON 对象。')}}
+  async function decision(url){try{const data=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Admin-Token':getAdminToken()},body:'{}'}).then(r=>r.json());modal.style.display='none';addMessage('assistant',data.error||data.detail?`操作未完成：${data.error||data.detail}`:data.response)}catch{addMessage('assistant','处理确认操作时发生错误，请稍后重试。')}}
+  const approveAction=()=>decision('/approve-action'),rejectAction=()=>decision('/reject-action');async function modifyAction(){const raw=prompt('请输入需要替换的参数 JSON，例如：{"version":"2.0"}');if(!raw)return;try{const parameters=JSON.parse(raw),data=await fetch('/modify-action',{method:'POST',headers:{'Content-Type':'application/json','X-Admin-Token':getAdminToken()},body:JSON.stringify({parameters})}).then(r=>r.json());addMessage('assistant',data.response||data.error||data.detail);modal.style.display='none';checkPendingAction()}catch(e){addMessage('assistant','参数必须是有效的 JSON 对象。')}}
   function startNewChat(){messages.querySelectorAll('.msg').forEach(n=>n.remove());welcome.style.display='';input.value='';input.focus()}
   send.addEventListener('click',()=>sendMessage());input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)sendMessage()});document.querySelectorAll('[data-prompt]').forEach(b=>b.addEventListener('click',()=>sendMessage(b.dataset.prompt)));document.addEventListener('keydown',e=>{if(e.key==='Escape')modal.style.display='none'});if(messages.querySelector('.msg'))welcome.style.display='none';checkPendingAction();setInterval(checkPendingAction,5000);input.focus();
 </script>

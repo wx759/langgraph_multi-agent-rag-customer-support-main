@@ -12,6 +12,7 @@ class State(TypedDict, total=False):
     evidence_sufficient: bool
     evidence_reason: str
     rewrite_count: int
-    database_plan: dict[str, Any]
-    database_result: dict[str, Any]
+    admin_authorized: bool
+    knowledge_change_plan: dict[str, Any]
+    knowledge_change_result: dict[str, Any]
     confirmation_result: dict[str, Any]

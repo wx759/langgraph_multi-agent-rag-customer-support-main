@@ -8,7 +8,7 @@ from customer_support_chat.app.core.settings import chat_model_extra_body, get_s
 
 
 class RouteDecision(BaseModel):
-    route: Literal["direct", "knowledge", "database"]
+    route: Literal["direct", "knowledge", "admin"]
     domain: Literal["flight", "hotel", "car", "excursion", "general"]
     intent: str
     complexity: Literal["simple", "complex"] = "simple"
@@ -16,14 +16,14 @@ class RouteDecision(BaseModel):
     reason: str
 
 
-_ACTION_PATTERNS = [
-    r"帮我.*(?:取消|改签|改到|改成|修改|预订|提交|退款)",
-    r"替我.*(?:取消|改签|改到|改成|修改|预订|提交|退款)",
-    r"把我的.*(?:取消|改到|改成)",
-    r"(?:确认|执行).*(?:预订|取消|改签|退款)",
+_ADMIN_PATTERNS = [
+    r"(?:发布|上线|更新|替换|下线|归档|删除).*(?:政策|文档|知识库)",
+    r"(?:政策|文档|知识库).*(?:发布|上线|更新|替换|下线|归档|删除)",
 ]
 
-_DATABASE_PATTERNS = [
+_UNSUPPORTED_BUSINESS_PATTERNS = [
+    r"帮我.*(?:取消|改签|改到|改成|修改|预订|提交|退款)",
+    r"替我.*(?:取消|改签|改到|改成|修改|预订|提交|退款)",
     r"(?:我的|订单|航班|酒店|车辆).*(?:状态|几点|编号|确认号|在哪里)",
     r"(?:查一下|查询|看看).*(?:订单|航班|酒店|租车|预订)",
 ]
@@ -63,21 +63,21 @@ def _deterministic_route(query: str) -> RouteDecision | None:
             confidence=0.99,
             reason="匹配到问候、身份介绍或一般对话",
         )
-    if any(re.search(pattern, query) for pattern in _ACTION_PATTERNS):
+    if any(re.search(pattern, query) for pattern in _ADMIN_PATTERNS):
         return RouteDecision(
-            route="database",
+            route="admin",
             domain=_domain(query),
-            intent="write",
+            intent="knowledge_change",
             confidence=0.99,
-            reason="匹配到明确的订单变更或执行请求",
+            reason="匹配到知识库发布、更新、归档或删除请求",
         )
-    if any(re.search(pattern, query) for pattern in _DATABASE_PATTERNS):
+    if any(re.search(pattern, query) for pattern in _UNSUPPORTED_BUSINESS_PATTERNS):
         return RouteDecision(
-            route="database",
+            route="direct",
             domain=_domain(query),
-            intent="read",
+            intent="unsupported_live_business_operation",
             confidence=0.95,
-            reason="匹配到具体订单或业务记录查询",
+            reason="当前系统不连接订单或预订数据库",
         )
     if any(re.search(pattern, query) for pattern in _POLICY_PATTERNS):
         return RouteDecision(
@@ -117,11 +117,12 @@ def route_user_request(query: str) -> RouteDecision:
 将请求分成三类：
 - direct：问候、致谢、告别、身份或能力等无需外部数据的一般对话。
 - knowledge：规则、费用、资格、限制、适用条件等非结构化知识。
-- database：具体业务记录的查询或实际预订、取消、退款、改签、修改。
+- admin：管理员要求发布、更新、归档或删除知识库政策文档。
 
-intent 用简短英文描述；数据库请求的 intent 必须以 read 或 write 开头。
+intent 用简短英文描述。订单查询、预订、取消、退款和改签属于 direct，系统只说明不支持实时业务操作。
 complexity 判断知识问题是否包含多个条件、编号、数字或需要综合多份政策。
-注意："你是谁"属于 direct；"改签规则是什么"属于 knowledge；"帮我改签"属于 database。
+注意："你是谁"属于 direct；"改签规则是什么"属于 knowledge；"帮我改签"属于 direct；"
+发布 flight_change_policy.md"属于 admin。admin 只表示操作意图，后续仍必须检查管理员身份。
 domain 选择 flight、hotel、car、excursion 或 general。
 
 用户请求：{query}"""

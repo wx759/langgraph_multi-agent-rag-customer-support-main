@@ -6,7 +6,7 @@ from qdrant_client.models import Distance, PointStruct, VectorParams
 from customer_support_chat.app.core.settings import get_settings
 
 from .clients import embedding_client, qdrant_client
-from .config import CHUNK_OVERLAP, CHUNK_SIZE, COLLECTION_NAME
+from .config import CHUNK_OVERLAP, CHUNK_SIZE
 from .corpus import chunk_documents, load_documents
 
 
@@ -78,8 +78,9 @@ def index_collection(collection_name: str, recreate: bool) -> dict:
 
 
 def main() -> None:
+    settings = get_settings()
     parser = argparse.ArgumentParser()
-    parser.add_argument("--collection", default=COLLECTION_NAME)
+    parser.add_argument("--collection", default=settings.QDRANT_COLLECTION)
     parser.add_argument("--recreate", action="store_true")
     args = parser.parse_args()
     result = index_collection(args.collection, args.recreate)

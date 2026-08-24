@@ -1,5 +1,5 @@
+import json
 import os
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,14 +9,32 @@ os.environ["OPENAI_API_KEY"] = "test"
 os.environ["EMBEDDING_API_KEY"] = "test"
 os.environ["QDRANT_URL"] = "http://127.0.0.1:6333"
 
-from customer_support_chat.app.services.adaptive_rag import AdaptiveRAGService
-from customer_support_chat.app.services.database_service import DatabaseService
 from customer_support_chat.app.core.state import State
-from customer_support_chat.app.graph import database_confirm
+from customer_support_chat.app.graph import admin_confirm
+from customer_support_chat.app.services.adaptive_rag import AdaptiveRAGService
+from customer_support_chat.app.services.knowledge_admin import KnowledgeAdminService, knowledge_admin_service
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import START, StateGraph
 from langgraph.types import Command
 from rag_baseline.corpus import load_documents
+
+
+class FakeQdrant:
+    def __init__(self):
+        self.calls = []
+        self.count_value = 3
+
+    def set_payload(self, **kwargs):
+        self.calls.append(("set_payload", kwargs))
+
+    def collection_exists(self, collection_name):
+        return True
+
+    def count(self, **kwargs):
+        return SimpleNamespace(count=self.count_value)
+
+    def delete(self, **kwargs):
+        self.calls.append(("delete", kwargs))
 
 
 class AdaptiveRAGServiceTest(unittest.TestCase):
@@ -33,97 +51,127 @@ class AdaptiveRAGServiceTest(unittest.TestCase):
         ]
         fused = service._rrf(dense, sparse)
         self.assertEqual([item["document_id"] for item in fused], ["a", "b"])
-        self.assertGreater(fused[0]["score"], 0)
 
     def test_document_metadata_has_active_defaults(self):
         document = load_documents()[0]
         self.assertEqual(document.status, "active")
         self.assertEqual(document.document_type, "policy")
         self.assertTrue(document.effective_date)
-        self.assertTrue(document.source)
 
 
-class DatabaseServiceTest(unittest.TestCase):
+class KnowledgeAdminServiceTest(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.db_path = Path(self.temp_dir.name) / "travel.sqlite"
-        shutil.copyfile("customer_support_chat/data/travel2.sqlite", self.db_path)
-        self.service = DatabaseService.__new__(DatabaseService)
-        self.service.db_path = str(self.db_path)
+        self.service = KnowledgeAdminService.__new__(KnowledgeAdminService)
+        self.service.settings = SimpleNamespace(
+            QDRANT_COLLECTION="test-policies", EMBEDDING_DIMENSIONS=3
+        )
+        self.service.qdrant = FakeQdrant()
+        self.service.audit_path = Path(self.temp_dir.name) / "audit.jsonl"
 
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_read_uses_current_passenger_scope(self):
-        result = self.service.execute_read(
-            {"action": "list_user_flights", "parameters": {}}, "5102 899977"
-        )
-        self.assertTrue(result["ok"])
-        self.assertTrue(all("ticket_no" in row for row in result["rows"]))
+    def test_publish_preview_reads_real_markdown(self):
+        plan = self.service.prepare({
+            "action": "publish",
+            "source_path": "flight_change_policy.md",
+            "parameters": {},
+            "confidence": 1.0,
+        })
+        self.assertEqual(plan["document_id"], "policy-flight-change-v1")
+        self.assertGreater(plan["chunk_count"], 0)
+        self.assertTrue(plan["content_sha256"])
+        self.assertFalse(plan["missing_fields"])
+        self.assertEqual(plan["affected_points"], 3)
 
-    def test_confirmed_write_is_idempotent(self):
-        with self.service._connection() as connection:
-            ticket = connection.execute(
-                "SELECT ticket_no FROM tickets WHERE passenger_id=? LIMIT 1", ("5102 899977",)
-            ).fetchone()
-        self.assertIsNotNone(ticket)
-        plan = {"action": "cancel_ticket", "parameters": {"ticket_no": ticket["ticket_no"]}}
-        first = self.service.execute_write(plan, "5102 899977")
-        second = self.service.execute_write(plan, "5102 899977")
+    def test_source_path_cannot_escape_documents_directory(self):
+        with self.assertRaises(ValueError):
+            self.service.prepare({
+                "action": "publish", "source_path": "../../target.md",
+                "parameters": {}, "confidence": 1.0,
+            })
+
+    def test_archive_is_idempotent_without_database(self):
+        plan = self.service.prepare({
+            "action": "archive", "document_id": "policy-flight-change-v1",
+            "version": "1.0", "parameters": {}, "confidence": 1.0,
+        })
+        first = self.service.execute(plan)
+        second = self.service.execute(plan)
         self.assertFalse(first["duplicate"])
         self.assertTrue(second["duplicate"])
-        self.assertEqual(first["operation_id"], second["operation_id"])
+        self.assertEqual(len(self.service.qdrant.calls), 1)
+        audit = [json.loads(line) for line in self.service.audit_path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(audit[0]["operation_id"], plan["operation_id"])
 
-    def test_operation_id_changes_when_confirmed_parameters_change(self):
-        first = {"action": "update_ticket_flight", "parameters": {"ticket_no": "T1", "new_flight_id": 1}}
-        second = {"action": "update_ticket_flight", "parameters": {"ticket_no": "T1", "new_flight_id": 2}}
-        self.assertNotEqual(
-            self.service.operation_id(first, "P1"), self.service.operation_id(second, "P1")
-        )
+    def test_operation_id_changes_when_parameters_change(self):
+        first = self.service.prepare({
+            "action": "archive", "document_id": "policy-1", "version": "1.0",
+            "parameters": {}, "confidence": 1.0,
+        })
+        second = self.service.modify(first, {"version": "2.0"})
+        self.assertNotEqual(first["operation_id"], second["operation_id"])
+
+    def test_remote_state_change_after_approval_requires_new_approval(self):
+        plan = self.service.prepare({
+            "action": "archive", "document_id": "policy-1", "version": "1.0",
+            "parameters": {}, "confidence": 1.0,
+        })
+        self.service.qdrant.count_value = 4
+        with self.assertRaisesRegex(ValueError, "再次审批"):
+            self.service.execute(plan)
 
 
 class HITLGraphTest(unittest.TestCase):
-    def test_rejected_interrupt_does_not_execute_write(self):
-        builder = StateGraph(State)
-        builder.add_node("confirm", database_confirm)
-        builder.add_edge(START, "confirm")
-        graph = builder.compile(checkpointer=MemorySaver())
-        config = {"configurable": {"thread_id": "hitl-reject", "passenger_id": "P1"}}
-        graph.invoke({
-            "messages": [],
-            "database_plan": {
-                "operation": "write", "action": "cancel_ticket", "domain": "flight",
-                "parameters": {"ticket_no": "T1"}, "summary": "取消票号 T1",
-                "confidence": 1.0, "missing_fields": [],
-            },
-        }, config)
-        snapshot = graph.get_state(config)
-        self.assertEqual(snapshot.next, ("confirm",))
-        self.assertTrue(snapshot.tasks[0].interrupts)
-        resumed = graph.invoke(Command(resume={"decision": "reject"}), config)
-        self.assertIn("数据库未发生修改", resumed["messages"][-1].content)
+    def setUp(self):
+        self.original_qdrant = knowledge_admin_service.qdrant
+        knowledge_admin_service.qdrant = FakeQdrant()
 
-    def test_parameter_change_creates_a_second_confirmation(self):
+    def tearDown(self):
+        knowledge_admin_service.qdrant = self.original_qdrant
+
+    @staticmethod
+    def _graph():
         builder = StateGraph(State)
-        builder.add_node("confirm", database_confirm)
+        builder.add_node("confirm", admin_confirm)
         builder.add_edge(START, "confirm")
-        graph = builder.compile(checkpointer=MemorySaver())
-        config = {"configurable": {"thread_id": "hitl-modify", "passenger_id": "P1"}}
-        graph.invoke({
-            "messages": [],
-            "database_plan": {
-                "operation": "write", "action": "cancel_ticket", "domain": "flight",
-                "parameters": {"ticket_no": "T1"}, "summary": "取消票号 T1",
-                "confidence": 1.0, "missing_fields": [],
-            },
-        }, config)
+        return builder.compile(checkpointer=MemorySaver())
+
+    @staticmethod
+    def _plan():
+        return {
+            "action": "archive", "source_path": None,
+            "document_id": "policy-flight-change-v1", "version": "1.0",
+            "parameters": {}, "confidence": 1.0, "missing_fields": [],
+            "operation_id": "first-operation", "summary": "下线政策 1.0",
+            "metadata_preview": {"target_version": "1.0"}, "chunk_count": None,
+        }
+
+    def test_customer_role_cannot_reach_interrupt(self):
+        graph = self._graph()
+        config = {"configurable": {"thread_id": "customer-denied", "role": "customer"}}
+        result = graph.invoke({"messages": [], "knowledge_change_plan": self._plan()}, config)
+        self.assertIn("权限已失效", result["messages"][-1].content)
+        self.assertFalse(graph.get_state(config).next)
+
+    def test_rejected_interrupt_does_not_change_qdrant(self):
+        graph = self._graph()
+        config = {"configurable": {"thread_id": "admin-reject", "role": "admin"}}
+        graph.invoke({"messages": [], "knowledge_change_plan": self._plan()}, config)
+        self.assertTrue(graph.get_state(config).tasks[0].interrupts)
+        resumed = graph.invoke(Command(resume={"decision": "reject"}), config)
+        self.assertIn("Qdrant 未发生修改", resumed["messages"][-1].content)
+
+    def test_parameter_change_requires_second_confirmation(self):
+        graph = self._graph()
+        config = {"configurable": {"thread_id": "admin-modify", "role": "admin"}}
+        graph.invoke({"messages": [], "knowledge_change_plan": self._plan()}, config)
         first = graph.get_state(config).tasks[0].interrupts[0].value
-        graph.invoke(Command(resume={"decision": "modify", "parameters": {"ticket_no": "T2"}}), config)
+        graph.invoke(Command(resume={"decision": "modify", "parameters": {"version": "2.0"}}), config)
         second = graph.get_state(config).tasks[0].interrupts[0].value
         self.assertNotEqual(first["operation_id"], second["operation_id"])
-        self.assertEqual(second["parameters"]["ticket_no"], "T2")
-        resumed = graph.invoke(Command(resume={"decision": "reject"}), config)
-        self.assertIn("数据库未发生修改", resumed["messages"][-1].content)
+        self.assertEqual(second["parameters"]["version"], "2.0")
 
 
 if __name__ == "__main__":

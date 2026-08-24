@@ -1,157 +1,172 @@
-# Adaptive RAG 智能客服系统
+# Adaptive RAG 客服与知识库治理系统
 
-本项目已从按 Flight、Hotel、Car、Excursion 划分的多 Agent handoff 示例，收敛为一条清晰的 LangGraph 主流程：
+本项目展示一条聚焦的 LangGraph 主线：
 
-> Adaptive RAG + Hybrid Retrieval + Structured Database + Human-in-the-loop
+> Adaptive RAG + Hybrid Retrieval + Knowledge Governance + Human-in-the-loop
 
-知识问答使用远端 Qdrant 和阿里云百炼 Embedding；路由、回答、重排、证据评分及查询改写使用 DeepSeek；实时业务记录保留在 SQLite，并通过固定业务接口读写。
+普通用户通过远端 Qdrant 查询旅行政策；管理员可以发布、更新、下线或删除知识文档，但所有远端写操作都必须经过身份校验和 LangGraph `interrupt()` 审批。
 
-## 核心流程
+项目不再包含模拟订单、航班、酒店或租车数据库。
+
+## 架构
 
 ```text
-用户请求
-  └─ Query Router
-      ├─ direct      → DeepSeek 直接回答
-      ├─ knowledge   → Dense 或 Hybrid Retrieval
-      │                 ├─ Dense: Qdrant 语义召回
-      │                 ├─ Hybrid: Dense + BM25 + Weighted RRF + Rerank
-      │                 ├─ Evidence Grading
-      │                 └─ 证据不足 → Query Rewrite → 最多重试一次
-      └─ database    → 固定数据库业务接口
-                        ├─ READ  → 参数化查询后直接返回
-                        └─ WRITE → interrupt() → 用户确认/拒绝 → 执行/取消
+Query Router
+├─ direct      普通对话，以及不支持的实时订单请求
+├─ knowledge   Dense/Hybrid → Rerank → Evidence Grade → Rewrite
+└─ admin       Role Check → Change Plan → interrupt() → Qdrant Mutation
 ```
 
-Router 输出 `route`、`intent`、`domain`、`complexity`、`confidence` 和 `reason`。低置信度请求不会访问数据库，而是要求用户补充信息。
+关键代码：
 
-## 关键实现
+- `customer_support_chat/app/graph.py`：统一工作流和 HITL
+- `customer_support_chat/app/services/adaptive_rag.py`：Adaptive RAG
+- `customer_support_chat/app/services/knowledge_admin.py`：知识库预览、发布、下线、删除、审计和幂等
+- `customer_support_chat/app/services/routing/adaptive_router.py`：三路 Router
+- `rag_baseline/index_dense.py`：首次完整建库
+- `web_app/app/main.py`：用户聊天与管理员 API
 
-- `customer_support_chat/app/graph.py`：统一 LangGraph 工作流及 HITL 中断。
-- `customer_support_chat/app/services/routing/adaptive_router.py`：三路 Query Router。
-- `customer_support_chat/app/services/adaptive_rag.py`：Dense/Hybrid、Weighted RRF、Rerank、证据评分和查询改写。
-- `customer_support_chat/app/services/database_service.py`：数据库计划、固定 READ/WRITE 接口、参数校验与幂等审计。
-- `rag_baseline/index_dense.py`：将文档和统一 Metadata 写入远端 Qdrant。
-- `web_app/app/main.py`：Web 对话及批准/拒绝接口。
+## 环境配置
 
-旧的领域 Agent、handoff、GoHumanLoop 适配器及重复向量化服务已经删除；`langgraph.json` 只加载新的统一图。
-
-## 环境要求
-
-- Python 3.12
-- Poetry
-- 远端 Qdrant
-- 阿里云百炼 API Key（Embedding）
-- DeepSeek API Key（问答与工作流模型）
-
-## 配置 `.env`
-
-仓库已新建 `.env`，密钥位置为空。填入以下四项：
+在 `.env` 中填写：
 
 ```dotenv
 OPENAI_API_KEY=你的_DeepSeek_API_Key
-EMBEDDING_API_KEY=你的_阿里云百炼_API_Key
-QDRANT_URL=https://你的-qdrant-地址:6333
-QDRANT_KEY=你的_Qdrant_API_Key
-```
-
-默认配置为：
-
-```dotenv
 OPENAI_BASE_URL=https://api.deepseek.com
 OPENAI_MODEL=deepseek-chat
+
+EMBEDDING_API_KEY=你的_阿里云百炼_API_Key
 EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 EMBEDDING_MODEL=text-embedding-v4
 EMBEDDING_DIMENSIONS=1024
+
+QDRANT_URL=https://你的-qdrant-地址:6333
+QDRANT_KEY=你的_Qdrant_Key
 QDRANT_COLLECTION=synthetic_travel_policies_dense_v1
+
+KNOWLEDGE_ADMIN_TOKEN=设置一个强管理员令牌
+KNOWLEDGE_AUDIT_PATH=./user_data/knowledge_operation_audit.jsonl
 ```
 
-如果远端集合使用了不同的 Embedding 模型或向量维度，必须同步修改 `EMBEDDING_MODEL`、`EMBEDDING_DIMENSIONS` 和 `QDRANT_COLLECTION`。查询向量与建库向量不一致时，检索不可用。
+管理员令牌只用于 Web API 鉴权，不会写入 Graph State、聊天历史或审计日志。
 
 ## 安装
 
-```bash
-poetry install
+```powershell
+uv venv --python 3.12 .venv
+uv pip install --python .venv\Scripts\python.exe -e .
+uv pip install --python .venv\Scripts\python.exe "langgraph-cli[inmem]==0.1.79"
 ```
 
-Windows PowerShell 可直接使用 `poetry`；`Makefile` 需要 Bash 环境。
+## 首次建立远端索引
 
-## 首次建立远端 Qdrant 索引
+如果集合还不存在：
 
-填好 `.env` 后执行：
-
-```bash
-poetry run python -m rag_baseline.index_dense --recreate
+```powershell
+.\.venv\Scripts\python.exe -m rag_baseline.index_dense --recreate
 ```
 
-该命令会重建 `QDRANT_COLLECTION`。如果远端集合已有需要保留的数据，请先换一个新集合名。
-
-索引 Metadata 包括：
-
-```text
-domain, document_type, version, status,
-effective_date, expiry_date, source
-```
-
-系统默认只召回 `status=active` 的文档，并按领域过滤、优先保留较新版本，同时在答案中保留来源。
+`--recreate` 会删除并重建 `QDRANT_COLLECTION`，已有数据需要保留时不要执行。
 
 ## 启动
 
-推荐开两个终端。
-
 终端一：
 
-```bash
-poetry run langgraph dev --no-browser --no-reload --port 2024
+```powershell
+.\.venv\Scripts\langgraph.exe dev --no-browser --no-reload --port 2024
 ```
 
 终端二：
 
-```bash
-poetry run uvicorn web_app.app.main:app --reload --host 0.0.0.0 --port 8000
+```powershell
+.\.venv\Scripts\uvicorn.exe web_app.app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 访问：
 
 - Web：<http://127.0.0.1:8000>
+- API 文档：<http://127.0.0.1:8000/docs>
 - LangGraph API：<http://127.0.0.1:2024>
 - Studio：<https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024>
 
-Bash 环境也可执行 `make dev`。
+## 普通知识问答
 
-## 请求示例
+在 Web 页面直接提问：
 
 ```text
-你好，你能做什么？
-→ direct
-
 国际航班改签规则是什么？
-→ knowledge / Dense Retrieval
-
-国际航班改签时，儿童票、代码共享和起飞前 24 小时分别有什么限制？
-→ knowledge / Hybrid Retrieval + Rerank
-
-帮我查一下我的航班几点起飞。
-→ database / READ
-
-取消票号 1234567890。
-→ database / WRITE / HITL
+酒店取消政策有哪些限制？
 ```
 
-WRITE 请求先展示绑定后的 action 和参数。批准后才执行；拒绝不会修改数据。相同用户、action 和参数生成稳定 `operation_id`，重复恢复不会重复写入。确认期间若修改关键参数，图会生成新摘要和 `operation_id` 并再次确认。
+系统不再查询或修改个人订单。此类请求会明确说明当前能力边界。
 
-Web 确认框支持“修改参数”；也可调用 `POST /modify-action`，请求体格式为 `{"parameters": {"new_flight_id": 42}}`。修改不会直接执行，系统会展示新的绑定摘要并要求再次确认。
+## 管理员知识库操作
+
+### Web 页面
+
+输入以 `/admin ` 开头的命令，页面会要求输入 `KNOWLEDGE_ADMIN_TOKEN`：
+
+```text
+/admin 发布知识库文档 flight_change_policy.md
+/admin 下线知识库文档 policy-flight-change-v1 的 1.0 版本
+/admin 删除知识库文档 policy-flight-change-v1 的 1.0 版本
+```
+
+系统生成预览后弹出确认框。批准才会修改远端 Qdrant；修改参数会产生新的 `operation_id` 并再次确认。
+
+### PowerShell API 示例
+
+```powershell
+$headers = @{"X-Admin-Token"="你在.env中配置的令牌"}
+$body = @{message="发布知识库文档 flight_change_policy.md"} | ConvertTo-Json
+
+Invoke-RestMethod `
+  -Uri http://127.0.0.1:8000/admin/chat `
+  -Method Post `
+  -Headers $headers `
+  -ContentType "application/json" `
+  -Body $body `
+  -SessionVariable adminSession
+
+Invoke-RestMethod `
+  -Uri http://127.0.0.1:8000/approve-action `
+  -Method Post `
+  -Headers $headers `
+  -WebSession $adminSession
+```
+
+拒绝使用 `/reject-action`。修改参数使用 `/modify-action`：
+
+```json
+{"parameters":{"version":"2.0"}}
+```
+
+## 知识文档格式
+
+可发布文件必须位于 `datasets/synthetic_travel/documents/`，并包含 YAML Frontmatter：
+
+```markdown
+---
+document_id: policy-flight-change-v2
+title: 云旅航空机票改签政策
+category: flight_policy
+version: "2.0"
+status: active
+effective_date: "2026-09-01"
+source: internal-policy-center
+---
+
+# 改签政策
+
+政策正文……
+```
 
 ## 测试
 
-```bash
-poetry run python -m unittest discover -s tests
-poetry run python -m compileall customer_support_chat rag_baseline web_app
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m compileall customer_support_chat rag_baseline web_app tests
+git diff --check
 ```
 
-真实验证 Dense Retrieval 前，必须填好 `.env`，且远端集合应使用相同阿里云 Embedding 配置建立。
-
-## 安全与可观测性
-
-日志记录路由、检索策略、证据判断、查询改写、数据库操作类型、确认结果、执行状态和异常，不主动记录 API Key、密码、证件号码或支付信息。
-
-数据库分支不接受模型生成的任意 SQL：模型只能生成结构化计划，实际执行由 allow-list 和参数化 SQL 完成。所有 WRITE 均通过 LangGraph `interrupt()` 暂停并由用户显式恢复。
+测试覆盖 Router、Weighted RRF、Metadata、路径隔离、无数据库审计、幂等、管理员权限、拒绝审批和修改参数后二次确认。

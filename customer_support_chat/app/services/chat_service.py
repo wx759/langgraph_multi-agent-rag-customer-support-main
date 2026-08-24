@@ -71,7 +71,7 @@ def _pending_tool_calls(values: Any) -> list[dict[str, Any]]:
 
 
 def _pending_interrupt(state: Any) -> dict[str, Any] | None:
-    """Extract the explicit interrupt payload returned by the new WRITE branch."""
+    """Extract the explicit interrupt payload returned by knowledge governance."""
     tasks = state.get("tasks", []) if isinstance(state, dict) else getattr(state, "tasks", [])
     for task in tasks or []:
         interrupts = task.get("interrupts", []) if isinstance(task, dict) else getattr(task, "interrupts", [])
@@ -85,7 +85,7 @@ def _pending_interrupt(state: Any) -> dict[str, Any] | None:
 async def process_user_message(session_data: Dict[str, Any], user_message: str) -> str:
     """Submit a message to the Agent Server thread used by Studio."""
     thread_id = session_data["session_id"]
-    passenger_id = session_data.get("config", {}).get("passenger_id", "5102 899977")
+    role = session_data.get("config", {}).get("role", "customer")
     client = get_client(url=LANGGRAPH_API_URL)
     try:
         await _ensure_thread(client, thread_id)
@@ -93,7 +93,7 @@ async def process_user_message(session_data: Dict[str, Any], user_message: str) 
         values = await client.runs.wait(
             thread_id, LANGGRAPH_GRAPH_ID,
             input={"messages": [{"type": "human", "content": user_message}]},
-            config={"configurable": {"passenger_id": passenger_id}},
+            config={"configurable": {"role": role}},
         )
         state = await client.threads.get_state(thread_id)
         state_values = _state_values(state) or values
@@ -108,7 +108,7 @@ async def process_user_message(session_data: Dict[str, Any], user_message: str) 
                 "content": "Sensitive action requires user approval",
                 "details": pending,
             })
-            notice = "[敏感操作需要确认，请在页面中批准或拒绝。]"
+            notice = "[知识库变更需要管理员确认，请批准、拒绝或修改参数。]"
             return f"{response}\n\n{notice}" if response else notice
         if response:
             add_operation_log(thread_id, {"type": "ai_response", "title": "AI Response", "content": response})

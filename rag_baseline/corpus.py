@@ -78,6 +78,35 @@ def load_documents(documents_dir: Path = DOCUMENTS_DIR) -> list[PolicyDocument]:
     return documents
 
 
+def load_document(path: Path, documents_dir: Path = DOCUMENTS_DIR) -> PolicyDocument:
+    """Load one policy document while preserving the same metadata contract as bulk indexing."""
+    resolved = path.resolve()
+    root = documents_dir.resolve()
+    if root not in resolved.parents or resolved.suffix.lower() != ".md":
+        raise ValueError("Knowledge source must be a Markdown file inside the documents directory")
+    metadata, body = _parse_frontmatter(resolved.read_text(encoding="utf-8"), resolved)
+    for key in ("document_id", "title", "category", "version"):
+        if not metadata.get(key):
+            raise ValueError(f"Missing {key} in {resolved}")
+    return PolicyDocument(
+        document_id=str(metadata["document_id"]),
+        title=str(metadata["title"]),
+        category=str(metadata["category"]),
+        version=str(metadata["version"]),
+        document_type=str(metadata.get("document_type", "policy")),
+        status=str(metadata.get("status", "active")),
+        effective_date=str(metadata.get("effective_date", "")),
+        expiry_date=(
+            str(metadata.get("expiry_date") or metadata.get("expired_date"))
+            if metadata.get("expiry_date") or metadata.get("expired_date")
+            else None
+        ),
+        source=str(metadata.get("source", resolved.name)),
+        source_path=str(resolved.relative_to(root.parent.parent.parent)),
+        body=body,
+    )
+
+
 def _markdown_sections(body: str) -> list[tuple[str, str]]:
     sections = []
     current_title = "正文"

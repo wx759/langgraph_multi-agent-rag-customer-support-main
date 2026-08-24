@@ -20,16 +20,21 @@ class AdaptiveRouterTest(unittest.TestCase):
         self.assertEqual(decision.route, "knowledge")
         self.assertEqual(decision.domain, "flight")
 
-    def test_database_route(self):
+    def test_live_database_query_is_not_supported(self):
         decision = route_user_request("帮我查一下我的航班几点起飞？")
-        self.assertEqual(decision.route, "database")
+        self.assertEqual(decision.route, "direct")
         self.assertEqual(decision.domain, "flight")
 
     def test_action_route(self):
         decision = route_user_request("帮我把航班改到明天。")
-        self.assertEqual(decision.route, "database")
-        self.assertEqual(decision.intent, "write")
+        self.assertEqual(decision.route, "direct")
+        self.assertEqual(decision.intent, "unsupported_live_business_operation")
         self.assertEqual(decision.domain, "flight")
+
+    def test_knowledge_publish_routes_to_admin(self):
+        decision = route_user_request("发布知识库文档 flight_change_policy.md")
+        self.assertEqual(decision.route, "admin")
+        self.assertEqual(decision.intent, "knowledge_change")
 
     def test_policy_word_does_not_force_action(self):
         decision = route_user_request("改签规则是什么？")

@@ -10,3 +10,4 @@ __pycache__/
 *.py[cod]
 .qdrant_storage/
 customer_support_chat/data/policy_rerank_cache.jsonl
+user_data/knowledge_operation_audit.jsonl

@@ -1,12 +1,7 @@
-"""Adaptive RAG customer-support graph.
-
-The runtime has one graph and three explicit branches: direct conversation,
-knowledge retrieval, and allow-listed structured database operations.
-"""
+"""Adaptive RAG customer support with human-approved knowledge governance."""
 
 from __future__ import annotations
 
-import json
 from typing import Literal
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -20,7 +15,7 @@ from customer_support_chat.app.core.logger import logger
 from customer_support_chat.app.core.settings import chat_model_extra_body, get_settings
 from customer_support_chat.app.core.state import State
 from customer_support_chat.app.services.adaptive_rag import adaptive_rag_service
-from customer_support_chat.app.services.database_service import database_service
+from customer_support_chat.app.services.knowledge_admin import knowledge_admin_service
 from customer_support_chat.app.services.routing import route_user_request
 
 
@@ -48,15 +43,15 @@ def prepare_request(state: State) -> dict:
         "retrieval_query": "",
         "retrieved_documents": [],
         "rewrite_count": 0,
-        "database_plan": {},
-        "database_result": {},
+        "admin_authorized": False,
+        "knowledge_change_plan": {},
+        "knowledge_change_result": {},
     }
 
 
 def query_router(state: State) -> dict:
     try:
-        decision = route_user_request(state["query"])
-        payload = decision.model_dump()
+        payload = route_user_request(state["query"]).model_dump()
     except Exception as exc:
         logger.exception("query router failed: %s", exc)
         payload = {
@@ -71,31 +66,29 @@ def query_router(state: State) -> dict:
     return {"route_decision": payload}
 
 
-def choose_route(state: State) -> Literal["clarify", "direct", "knowledge_retrieve", "database_planner"]:
+def choose_route(state: State) -> Literal["clarify", "direct", "knowledge_retrieve", "admin_authorize"]:
     decision = state["route_decision"]
     if decision["confidence"] < settings.ROUTER_CONFIDENCE_THRESHOLD:
         return "clarify"
     return {
         "direct": "direct",
         "knowledge": "knowledge_retrieve",
-        "database": "database_planner",
+        "admin": "admin_authorize",
     }[decision["route"]]
 
 
 def clarify(state: State) -> dict:
-    decision = state.get("route_decision", {})
-    domain = decision.get("domain", "general")
     return {"messages": [AIMessage(content=(
-        f"我还不能安全地判断你的请求（当前识别领域：{domain}）。"
-        "请说明你是想了解规则、查询现有记录，还是修改/取消一项业务，并补充相关编号。"
+        "我还不能可靠判断你的请求。请说明你是想咨询旅行政策，"
+        "还是以管理员身份发布、下线或删除知识库文档。"
     ))]}
 
 
 def direct_answer(state: State) -> dict:
     response = llm.invoke([
         SystemMessage(content=(
-            "你是旅行客服助手。这里只处理不依赖知识库和业务数据库的一般对话。"
-            "简洁回答；如果用户开始询问政策或个人订单，引导其明确具体问题。"
+            "你是旅行政策客服助手。回答一般对话，但明确说明当前系统不连接订单、航班或预订数据库，"
+            "因此不能查询或修改个人订单。政策规则问题应引导用户直接提问。"
         )),
         HumanMessage(content=state["query"]),
     ])
@@ -114,14 +107,12 @@ def knowledge_retrieve(state: State) -> dict:
     except Exception as exc:
         logger.exception("knowledge retrieval failed: %s", exc)
         strategy, documents = ("hybrid" if complexity == "complex" else "dense"), []
-        grade_reason = "知识库连接或检索失败"
-        logger.info("strategy=%s documents=0 evidence=false reason=%s", strategy, grade_reason)
         return {
             "retrieval_query": retrieval_query,
             "retrieval_strategy": strategy,
             "retrieved_documents": [],
             "evidence_sufficient": False,
-            "evidence_reason": grade_reason,
+            "evidence_reason": "知识库连接或检索失败",
         }
     logger.info(
         "strategy=%s documents=%d evidence=%s reason=%s",
@@ -153,15 +144,14 @@ def rewrite_query(state: State) -> dict:
 
 
 def knowledge_answer(state: State) -> dict:
-    documents = state["retrieved_documents"]
     evidence = "\n\n".join(
         f"[{index}] {doc['title']} | v{doc.get('version', '')} | {doc.get('section_title', '')}\n"
         f"{doc.get('content', '')}"
-        for index, doc in enumerate(documents, 1)
+        for index, doc in enumerate(state["retrieved_documents"], 1)
     )
     response = llm.invoke([
         SystemMessage(content=(
-            "你是旅行客服知识问答助手。只能依据给定证据回答，不得用常识补全事实。"
+            "你是旅行政策问答助手。只能依据给定证据回答，不得用常识补全事实。"
             "注意适用范围、版本、日期和例外。结尾用“依据：”列出实际使用的编号和来源。"
         )),
         HumanMessage(content=f"问题：{state['query']}\n\n证据：\n{evidence}"),
@@ -176,117 +166,112 @@ def insufficient_evidence(state: State) -> dict:
     ))]}
 
 
-def database_plan(state: State) -> dict:
+def admin_authorize(state: State, config: RunnableConfig) -> dict:
+    role = str(config.get("configurable", {}).get("role", "customer"))
+    authorized = role == "admin"
+    logger.info("knowledge_admin authorized=%s", authorized)
+    return {"admin_authorized": authorized}
+
+
+def after_admin_authorize(state: State) -> Literal["admin_plan", "admin_denied"]:
+    return "admin_plan" if state.get("admin_authorized") else "admin_denied"
+
+
+def admin_denied(state: State) -> dict:
+    return {"messages": [AIMessage(content="该请求会修改远端知识库，仅管理员入口可以执行。普通客服对话未获得写权限。")]}
+
+
+def admin_plan(state: State) -> dict:
     try:
-        plan = database_service.plan(state["query"], state["route_decision"]["domain"])
-        payload = plan.model_dump()
+        plan = knowledge_admin_service.plan(state["query"])
     except Exception as exc:
-        logger.exception("database planning failed: %s", exc)
-        payload = {
-            "operation": "read", "action": "list_user_flights", "domain": "flight",
-            "parameters": {}, "summary": "数据库请求解析失败", "confidence": 0.0,
-            "missing_fields": ["明确的操作和业务参数"],
+        logger.exception("knowledge change planning failed: %s", exc)
+        plan = {
+            "action": "publish", "source_path": None, "document_id": None,
+            "version": None, "parameters": {}, "confidence": 0.0,
+            "missing_fields": ["有效的知识库操作参数"],
+            "summary": "知识库变更计划生成失败",
         }
     logger.info(
-        "database operation=%s action=%s confidence=%.2f missing=%s",
-        payload["operation"], payload["action"], payload["confidence"], payload["missing_fields"],
+        "knowledge_change action=%s document_id=%s confidence=%.2f missing=%s",
+        plan.get("action"), plan.get("document_id"), plan.get("confidence", 0.0),
+        plan.get("missing_fields"),
     )
-    return {"database_plan": payload}
+    return {"knowledge_change_plan": plan}
 
 
-def choose_database_path(state: State) -> Literal["database_clarify", "database_read", "database_confirm"]:
-    plan = state["database_plan"]
-    if plan["confidence"] < settings.ROUTER_CONFIDENCE_THRESHOLD or plan.get("missing_fields"):
-        return "database_clarify"
-    return "database_read" if plan["operation"] == "read" else "database_confirm"
+def after_admin_plan(state: State) -> Literal["admin_clarify", "admin_confirm"]:
+    plan = state["knowledge_change_plan"]
+    if plan.get("confidence", 0.0) < settings.ROUTER_CONFIDENCE_THRESHOLD or plan.get("missing_fields"):
+        return "admin_clarify"
+    return "admin_confirm"
 
 
-def database_clarify(state: State) -> dict:
-    missing = "、".join(state["database_plan"].get("missing_fields", [])) or "更具体的业务信息"
-    return {"messages": [AIMessage(content=f"执行这项请求前还需要：{missing}。请补充后再试。")]}
+def admin_clarify(state: State) -> dict:
+    missing = "、".join(state["knowledge_change_plan"].get("missing_fields", [])) or "完整变更参数"
+    return {"messages": [AIMessage(content=f"生成知识库变更计划前还需要：{missing}。请补充后重新提交。")]}
 
 
-def _passenger_id(config: RunnableConfig) -> str:
-    passenger_id = config.get("configurable", {}).get("passenger_id")
-    if not passenger_id:
-        raise ValueError("No passenger_id configured")
-    return str(passenger_id)
-
-
-def database_read(state: State, config: RunnableConfig) -> dict:
-    try:
-        result = database_service.execute_read(state["database_plan"], _passenger_id(config))
-        logger.info("database_read action=%s count=%s", result["action"], result["count"])
-    except Exception as exc:
-        logger.exception("database read failed: %s", exc)
-        result = {"ok": False, "error": "数据库查询失败，请稍后重试。", "rows": []}
-    return {"database_result": result}
-
-
-def database_read_answer(state: State) -> dict:
-    result = state["database_result"]
-    if not result.get("ok"):
-        return {"messages": [AIMessage(content=result.get("error", "数据库查询失败。"))]}
-    if not result.get("rows"):
-        return {"messages": [AIMessage(content="没有查到符合条件的业务记录。")]}
-    response = llm.invoke([
-        SystemMessage(content="将数据库查询结果整理成简洁中文客服答复。不得编造字段或记录。"),
-        HumanMessage(content=f"用户问题：{state['query']}\n查询结果：{json.dumps(result, ensure_ascii=False, default=str)}"),
-    ])
-    return {"messages": [AIMessage(content=response.content)]}
-
-
-def database_confirm(state: State, config: RunnableConfig) -> dict:
-    plan = {**state["database_plan"], "parameters": dict(state["database_plan"].get("parameters", {}))}
-    passenger_id = _passenger_id(config)
+def admin_confirm(state: State, config: RunnableConfig) -> dict:
+    if str(config.get("configurable", {}).get("role", "customer")) != "admin":
+        return {"messages": [AIMessage(content="管理员权限已失效，知识库未发生修改。")]}
+    plan = dict(state["knowledge_change_plan"])
     for _ in range(3):
-        operation_id = database_service.operation_id(plan, passenger_id)
         decision = interrupt({
-            "type": "database_write_confirmation",
-            "operation_id": operation_id,
-            "summary": plan["summary"],
-            "action": plan["action"],
-            "parameters": plan["parameters"],
-            "warning": "确认内容与这些参数绑定；参数变化后必须重新确认。",
+            "type": "knowledge_change_confirmation",
+            "operation_id": plan.get("operation_id"),
+            "summary": plan.get("summary"),
+            "action": plan.get("action"),
+            "parameters": {
+                "source_path": plan.get("source_path"),
+                "document_id": plan.get("document_id"),
+                "version": plan.get("version"),
+                **dict(plan.get("parameters") or {}),
+            },
+            "metadata_preview": plan.get("metadata_preview", {}),
+            "chunk_count": plan.get("chunk_count"),
+            "warning": "批准后将修改远端 Qdrant；参数变化后必须重新确认。",
         })
         if isinstance(decision, str):
             decision = {"decision": decision}
         choice = str((decision or {}).get("decision", "reject")).lower()
         if choice in {"reject", "cancel", "denied"}:
-            logger.info("database_write action=%s confirmation=rejected", plan["action"])
+            logger.info("knowledge_change action=%s confirmation=rejected", plan.get("action"))
             return {
-                "confirmation_result": {"decision": "reject", "operation_id": operation_id},
-                "messages": [AIMessage(content="操作已取消，数据库未发生修改。")],
+                "confirmation_result": {"decision": "reject", "operation_id": plan.get("operation_id")},
+                "messages": [AIMessage(content="知识库变更已取消，远端 Qdrant 未发生修改。")],
             }
         if choice in {"modify", "change"}:
-            changed = (decision or {}).get("parameters")
-            if not isinstance(changed, dict) or not changed:
-                return {"messages": [AIMessage(content="没有收到有效的新参数，操作已取消。")]}
-            plan["parameters"].update(changed)
-            plan["summary"] = f"待执行：{plan['action']}；参数：{json.dumps(plan['parameters'], ensure_ascii=False)}"
+            changes = (decision or {}).get("parameters")
+            if not isinstance(changes, dict) or not changes:
+                return {"messages": [AIMessage(content="没有收到有效的新参数，知识库变更已取消。")]}
+            try:
+                plan = knowledge_admin_service.modify(plan, changes)
+            except Exception as exc:
+                return {"messages": [AIMessage(content=f"新参数校验失败，知识库未修改：{exc}")]}
             continue
         if choice in {"approve", "confirm", "approved"}:
             try:
-                result = database_service.execute_write(plan, passenger_id)
+                result = knowledge_admin_service.execute(plan)
             except Exception as exc:
-                logger.exception("database write failed after confirmation: %s", exc)
+                logger.exception("knowledge change failed after confirmation: %s", exc)
                 return {
-                    "confirmation_result": {"decision": "approve", "operation_id": operation_id},
-                    "database_result": {"ok": False, "error": str(exc)},
-                    "messages": [AIMessage(content=f"已确认，但操作执行失败：{exc}")],
+                    "confirmation_result": {"decision": "approve", "operation_id": plan.get("operation_id")},
+                    "knowledge_change_result": {"ok": False, "error": str(exc)},
+                    "messages": [AIMessage(content=f"审批已通过，但知识库变更执行失败：{exc}")],
                 }
             logger.info(
-                "database_write action=%s confirmation=approved operation_id=%s duplicate=%s",
-                plan["action"], operation_id, result.get("duplicate"),
+                "knowledge_change action=%s confirmation=approved operation_id=%s duplicate=%s",
+                plan.get("action"), plan.get("operation_id"), result.get("duplicate"),
             )
             return {
-                "database_plan": plan,
-                "database_result": result,
-                "confirmation_result": {"decision": "approve", "operation_id": operation_id},
+                "knowledge_change_plan": plan,
+                "knowledge_change_result": result,
+                "confirmation_result": {"decision": "approve", "operation_id": plan.get("operation_id")},
                 "messages": [AIMessage(content=result["message"])],
             }
-        return {"messages": [AIMessage(content="无法识别确认结果，操作已取消。")]}
-    return {"messages": [AIMessage(content="参数修改次数过多，请重新发起请求。")]}
+        return {"messages": [AIMessage(content="无法识别确认结果，知识库未发生修改。")]}
+    return {"messages": [AIMessage(content="参数修改次数过多，请重新发起知识库变更请求。")]}
 
 
 builder = StateGraph(State)
@@ -298,11 +283,11 @@ builder.add_node("knowledge_retrieve", knowledge_retrieve)
 builder.add_node("rewrite_query", rewrite_query)
 builder.add_node("knowledge_answer", knowledge_answer)
 builder.add_node("insufficient_evidence", insufficient_evidence)
-builder.add_node("database_planner", database_plan)
-builder.add_node("database_clarify", database_clarify)
-builder.add_node("database_read", database_read)
-builder.add_node("database_read_answer", database_read_answer)
-builder.add_node("database_confirm", database_confirm)
+builder.add_node("admin_authorize", admin_authorize)
+builder.add_node("admin_denied", admin_denied)
+builder.add_node("admin_plan", admin_plan)
+builder.add_node("admin_clarify", admin_clarify)
+builder.add_node("admin_confirm", admin_confirm)
 
 builder.add_edge(START, "prepare_request")
 builder.add_edge("prepare_request", "query_router")
@@ -313,13 +298,12 @@ builder.add_conditional_edges("knowledge_retrieve", after_evidence)
 builder.add_edge("rewrite_query", "knowledge_retrieve")
 builder.add_edge("knowledge_answer", END)
 builder.add_edge("insufficient_evidence", END)
-builder.add_conditional_edges("database_planner", choose_database_path)
-builder.add_edge("database_clarify", END)
-builder.add_edge("database_read", "database_read_answer")
-builder.add_edge("database_read_answer", END)
-builder.add_edge("database_confirm", END)
+builder.add_conditional_edges("admin_authorize", after_admin_authorize)
+builder.add_edge("admin_denied", END)
+builder.add_conditional_edges("admin_plan", after_admin_plan)
+builder.add_edge("admin_clarify", END)
+builder.add_edge("admin_confirm", END)
 
-# Local Python users get an in-memory checkpointer. Agent Server injects its own.
 adaptive_rag_graph = builder.compile(checkpointer=MemorySaver())
 multi_agentic_graph = adaptive_rag_graph  # backwards-compatible import name
 langgraph_app = builder.compile()
