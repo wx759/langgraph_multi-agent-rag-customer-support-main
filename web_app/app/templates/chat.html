@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f4f7fb">
-  <title>云旅 · 智能旅行助手</title>
+  <title>云旅智库 · {{ '治理工作台' if profile.role == 'admin' else '智能问答' }}</title>
   <style>
     :root {
       --navy:#16213c; --navy-soft:#253456; --blue:#4263eb; --blue-dark:#3151d6;
@@ -32,10 +32,11 @@
     .nav-item{display:flex;align-items:center;gap:12px;padding:11px 13px;border-radius:12px;color:#69758b;font-size:13px}
     .nav-item.active{color:var(--blue);background:#e8eeff;box-shadow:inset 0 0 0 1px rgba(66,99,235,.05);font-weight:650}
     .nav-icon{width:22px;color:#8995aa;text-align:center}.nav-item.active .nav-icon{color:var(--blue)}
-    .status{position:relative;z-index:1;margin-top:auto;padding:14px 15px;border:1px solid #dce8e3;border-radius:14px;background:#f2faf7}
+    .sidebar-bottom{position:relative;z-index:1;margin-top:auto;display:grid;gap:10px}.status{padding:14px 15px;border:1px solid #dce8e3;border-radius:14px;background:#f2faf7}
     .status strong{display:flex;align-items:center;gap:9px;font-size:12px}
     .status p{margin:7px 0 0 17px;color:#87958f;font-size:10px}
     .dot{width:8px;height:8px;border-radius:50%;background:#52dfb3;box-shadow:0 0 0 5px rgba(82,223,179,.12)}
+    .profile{display:flex;align-items:center;gap:10px;padding:11px;border:1px solid #e0e6ef;border-radius:14px;background:rgba(255,255,255,.72)}.profile-avatar{width:35px;height:35px;display:grid;place-items:center;flex:0 0 auto;border-radius:11px;color:#fff;background:var(--navy);font-size:12px;font-weight:800}.profile-copy{min-width:0;flex:1}.profile-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:750}.profile-role{margin-top:3px;color:#8a95a7;font-size:9px}.logout{padding:7px;color:#8a95a7;border:0;background:transparent;font-size:14px}.logout:hover{color:#d24b59}
 
     .workspace{min-width:0;min-height:0;height:100dvh;padding:14px}
     .chat{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid rgba(221,227,237,.88);border-radius:24px;background:rgba(255,255,255,.92);box-shadow:var(--shadow)}
@@ -47,6 +48,8 @@
     .online:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--green)}
     .reset{width:39px;height:39px;display:grid;place-items:center;color:#647086;border:1px solid var(--line);border-radius:12px;background:#fff;transition:.2s}
     .reset:hover{color:var(--blue);border-color:#cbd5ff;background:var(--sky)}
+    .head-actions{display:flex;align-items:center;gap:9px}.role-badge{padding:7px 10px;color:#59677e;border:1px solid var(--line);border-radius:999px;background:#f8fafc;font-size:10px;font-weight:700}.role-badge.admin{color:#775210;border-color:#f0d99f;background:#fff8e8}
+    .mode-switch{display:flex;width:min(100%,920px);margin:0 auto 18px;padding:4px;border:1px solid #e1e7f0;border-radius:14px;background:#f4f6fa}.mode-switch button{flex:1;padding:9px;border:0;border-radius:10px;color:#778297;background:transparent;font-size:11px;font-weight:700}.mode-switch button.active{color:var(--blue);background:#fff;box-shadow:0 4px 13px rgba(30,45,78,.08)}.governance-hint{display:none;width:min(100%,920px);margin:0 auto 14px;padding:13px 15px;color:#6b531d;border:1px solid #f0dfb9;border-radius:13px;background:#fff9eb;font-size:11px;line-height:1.6}.governance-hint.show{display:block}
 
     .messages{flex:1 1 0;min-height:0;padding:34px clamp(24px,6vw,90px) 24px;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
     .messages::-webkit-scrollbar{width:6px}
@@ -90,12 +93,12 @@
     .modal-icon{width:43px;height:43px;display:grid;place-items:center;border-radius:13px;color:#a66b0a;background:#fff4d9;font-size:19px}
     .modal h3{margin:16px 0 7px;font-size:18px}.modal p{margin:0 0 16px;color:var(--muted);font-size:12px;line-height:1.65}
     #pending-action-details{max-height:220px;padding:13px;border-radius:13px;background:#f5f7fb;overflow:auto;color:#4f5d73;font-size:11px}
-    .modal-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+    .modal-actions{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px}
     .modal-actions button{padding:11px;border-radius:11px;font-weight:650}
     .reject{color:#59667b;border:1px solid var(--line);background:#fff}.approve{color:#fff;border:1px solid var(--blue);background:var(--blue)}
 
-    @media(max-width:900px){.app{grid-template-columns:82px minmax(0,1fr)}.sidebar{padding:22px 14px}.brand{justify-content:center}.brand-copy,.nav-label,.nav-text,.status,.new-chat{display:none}.nav{margin-top:35px}.nav-item{justify-content:center;padding:13px}.nav-icon{font-size:17px}.workspace{padding:8px}.chat{border-radius:19px}}
-    @media(max-width:640px){body{overflow:auto}.app{display:block}.sidebar{display:none}.workspace{height:100dvh;padding:0}.chat{border:0;border-radius:0;box-shadow:none}.chat-head{height:68px;padding:0 16px}.messages{padding:23px 15px 18px}.welcome{margin-top:24px}.prompts{grid-template-columns:1fr}.prompt:nth-child(n+4){display:none}.bubble{max-width:88%;font-size:13px}.user .bubble{max-width:84%}.composer-area{padding:8px 12px 12px}.note{display:none}}
+    @media(max-width:900px){.app{grid-template-columns:82px minmax(0,1fr)}.sidebar{padding:22px 14px}.brand{justify-content:center}.brand-copy,.nav-label,.nav-text,.status,.new-chat,.profile-copy,.logout{display:none}.profile{justify-content:center;padding:8px}.nav{margin-top:35px}.nav-item{justify-content:center;padding:13px}.nav-icon{font-size:17px}.workspace{padding:8px}.chat{border-radius:19px}}
+    @media(max-width:640px){body{overflow:auto}.app{display:block}.sidebar{display:none}.workspace{height:100dvh;padding:0}.chat{border:0;border-radius:0;box-shadow:none}.chat-head{height:68px;padding:0 16px}.role-badge{display:none}.messages{padding:23px 15px 18px}.welcome{margin-top:24px}.prompts{grid-template-columns:1fr}.prompt:nth-child(n+4){display:none}.bubble{max-width:88%;font-size:13px}.user .bubble{max-width:84%}.composer-area{padding:8px 12px 12px}.note{display:none}.modal-actions{grid-template-columns:1fr}.mode-switch{margin-bottom:12px}}
   </style>
 </head>
 <body>
@@ -111,21 +114,22 @@
       <div class="nav-item"><span class="nav-icon">◈</span><span class="nav-text">租车政策</span></div>
       <div class="nav-item"><span class="nav-icon">⌖</span><span class="nav-text">行程推荐</span></div>
     </nav>
-    <div class="status"><strong><span class="dot"></span>服务运行正常</strong><p>AI 助手与知识库已连接</p></div>
+    <div class="sidebar-bottom"><div class="status"><strong><span class="dot"></span>服务运行正常</strong><p>AI 助手与知识库已连接</p></div><div class="profile"><div class="profile-avatar">{{ profile.display_name[:1] | upper }}</div><div class="profile-copy"><div class="profile-name">{{ profile.display_name }}</div><div class="profile-role">{{ '知识管理员' if profile.role == 'admin' else '普通用户' }}</div></div><button class="logout" title="退出登录" onclick="logout()">↪</button></div></div>
   </aside>
 
   <div class="workspace">
     <section class="chat">
       <header class="chat-head">
-        <div class="identity"><div class="avatar">✦</div><div><div class="name">智能旅行顾问</div><div class="online">在线 · 通常几秒内回复</div></div></div>
-        <button class="reset" title="清空当前界面" aria-label="清空当前界面" onclick="startNewChat()">↻</button>
+        <div class="identity"><div class="avatar">✦</div><div><div class="name">{{ '知识治理助手' if profile.role == 'admin' else '智能旅行顾问' }}</div><div class="online">在线 · {{ '远端写操作受 HITL 保护' if profile.role == 'admin' else '通常几秒内回复' }}</div></div></div>
+        <div class="head-actions"><span class="role-badge {{ 'admin' if profile.role == 'admin' else '' }}">{{ '管理员模式' if profile.role == 'admin' else '问答模式' }}</span><button class="reset" title="清空当前界面" aria-label="清空当前界面" onclick="startNewChat()">↻</button></div>
       </header>
 
       <div id="chat-messages" class="messages" aria-live="polite"><div class="conversation">
+        {% if profile.role == 'admin' %}<div class="mode-switch"><button id="qa-mode" class="active" onclick="setMode('qa')">知识问答</button><button id="governance-mode" onclick="setMode('governance')">知识治理</button></div><div id="governance-hint" class="governance-hint">治理模式下可发布、下线或删除知识文档。系统会先生成影响预览，只有你在审批弹窗确认后才会修改远端 Qdrant。</div>{% endif %}
         <div id="welcome" class="welcome">
           <div class="welcome-icon">✦</div>
           <h1>今天需要什么帮助？</h1>
-          <p>从政策知识库获得有依据的旅行建议；管理员可使用 /admin 命令治理知识文档。</p>
+          <p>{{ '查询知识库，或切换到知识治理模式安全维护远端文档。' if profile.role == 'admin' else '从政策知识库获得有依据、可追溯的旅行建议。' }}</p>
           <div class="prompts">
             <button class="prompt" data-prompt="国际航班改签规则是什么？"><b>✈</b><span>查询航班改签政策</span></button>
             <button class="prompt" data-prompt="酒店取消政策有哪些限制？"><b>▣</b><span>了解酒店取消政策</span></button>
@@ -150,15 +154,16 @@
 </div>
 
 <script>
-  const messages=document.querySelector('#chat-messages .conversation'),welcome=document.getElementById('welcome'),input=document.getElementById('user-input'),send=document.getElementById('send-btn'),loading=document.getElementById('loading-indicator'),modal=document.getElementById('pending-action-modal'),details=document.getElementById('pending-action-details');
+  const isAdmin={{ 'true' if profile.role == 'admin' else 'false' }},messages=document.querySelector('#chat-messages .conversation'),welcome=document.getElementById('welcome'),input=document.getElementById('user-input'),send=document.getElementById('send-btn'),loading=document.getElementById('loading-indicator'),modal=document.getElementById('pending-action-modal'),details=document.getElementById('pending-action-details');let mode='qa';
   function addMessage(who,text){welcome.style.display='none';const row=document.createElement('div');row.className=`msg ${who}`;if(who!=='user'){const av=document.createElement('div');av.className='msg-avatar';av.textContent='✦';row.append(av)}const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=text;row.append(bubble);messages.append(row);messages.parentElement.scrollTop=messages.parentElement.scrollHeight}
-  let adminToken=sessionStorage.getItem('knowledgeAdminToken')||'';function getAdminToken(){if(!adminToken){adminToken=prompt('请输入 KNOWLEDGE_ADMIN_TOKEN')||'';if(adminToken)sessionStorage.setItem('knowledgeAdminToken',adminToken)}return adminToken}
-  async function sendMessage(prefill){const text=(prefill||input.value).trim();if(!text||send.disabled)return;const isAdmin=text.startsWith('/admin '),message=isAdmin?text.slice(7).trim():text,url=isAdmin?'/admin/chat':'/chat',headers={'Content-Type':'application/json'};if(isAdmin)headers['X-Admin-Token']=getAdminToken();input.disabled=send.disabled=true;loading.style.display='flex';addMessage('user',text);input.value='';try{const res=await fetch(url,{method:'POST',headers,body:JSON.stringify({message})}),data=await res.json();if(!res.ok||data.error||data.detail)throw new Error(data.error||data.detail||'请求失败');addMessage('assistant',data.response);checkPendingAction()}catch(e){addMessage('assistant',`抱歉，请求暂时没有成功。${e.message?' '+e.message:''}`)}finally{input.disabled=send.disabled=false;loading.style.display='none';input.focus()}}
+  let adminToken=sessionStorage.getItem('knowledgeAdminToken')||'';function getAdminToken(){return adminToken}
+  function setMode(next){if(!isAdmin)return;mode=next;document.getElementById('qa-mode').classList.toggle('active',mode==='qa');document.getElementById('governance-mode').classList.toggle('active',mode==='governance');document.getElementById('governance-hint').classList.toggle('show',mode==='governance');input.placeholder=mode==='governance'?'描述要发布、下线或删除的知识文档…':'输入你的旅行问题…';input.focus()}
+  async function sendMessage(prefill){let text=(prefill||input.value).trim();if(!text||send.disabled)return;const legacyAdmin=isAdmin&&text.startsWith('/admin '),adminRequest=isAdmin&&(mode==='governance'||legacyAdmin),message=legacyAdmin?text.slice(7).trim():text,url=adminRequest?'/admin/chat':'/chat',headers={'Content-Type':'application/json'};if(adminRequest)headers['X-Admin-Token']=getAdminToken();input.disabled=send.disabled=true;loading.style.display='flex';addMessage('user',text);input.value='';try{const res=await fetch(url,{method:'POST',headers,body:JSON.stringify({message})}),data=await res.json();if(res.status===401){location.href='/login';return}if(!res.ok||data.error||data.detail)throw new Error(data.error||data.detail||'请求失败');addMessage('assistant',data.response);if(isAdmin)checkPendingAction()}catch(e){addMessage('assistant',`抱歉，请求暂时没有成功。${e.message?' '+e.message:''}`)}finally{input.disabled=send.disabled=false;loading.style.display='none';input.focus()}}
   function showAction(action){details.replaceChildren();if(action.summary){const p=document.createElement('p');p.textContent=action.summary;details.append(p)}const ul=document.createElement('ul');if(action.action){const li=document.createElement('li'),b=document.createElement('b');b.textContent=action.action;li.append(b,document.createTextNode(`：${JSON.stringify(action.parameters||{})}`));ul.append(li)}(action.tool_calls||[]).forEach(t=>{const li=document.createElement('li'),b=document.createElement('b');b.textContent=t.name;li.append(b,document.createTextNode(`：${JSON.stringify(t.args)}`));ul.append(li)});details.append(ul);modal.style.display='flex'}
-  async function checkPendingAction(){try{const data=await fetch('/pending-action').then(r=>r.json());if(data.pending_action)showAction(data.pending_action)}catch(e){console.warn(e)}}
+  async function checkPendingAction(){if(!isAdmin)return;try{const response=await fetch('/pending-action'),data=await response.json();if(response.status===401){location.href='/login';return}if(data.pending_action)showAction(data.pending_action)}catch(e){console.warn(e)}}
   async function decision(url){try{const data=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Admin-Token':getAdminToken()},body:'{}'}).then(r=>r.json());modal.style.display='none';addMessage('assistant',data.error||data.detail?`操作未完成：${data.error||data.detail}`:data.response)}catch{addMessage('assistant','处理确认操作时发生错误，请稍后重试。')}}
   const approveAction=()=>decision('/approve-action'),rejectAction=()=>decision('/reject-action');async function modifyAction(){const raw=prompt('请输入需要替换的参数 JSON，例如：{"version":"2.0"}');if(!raw)return;try{const parameters=JSON.parse(raw),data=await fetch('/modify-action',{method:'POST',headers:{'Content-Type':'application/json','X-Admin-Token':getAdminToken()},body:JSON.stringify({parameters})}).then(r=>r.json());addMessage('assistant',data.response||data.error||data.detail);modal.style.display='none';checkPendingAction()}catch(e){addMessage('assistant','参数必须是有效的 JSON 对象。')}}
-  function startNewChat(){messages.querySelectorAll('.msg').forEach(n=>n.remove());welcome.style.display='';input.value='';input.focus()}
+  function startNewChat(){messages.querySelectorAll('.msg').forEach(n=>n.remove());welcome.style.display='';input.value='';input.focus()}async function logout(){sessionStorage.removeItem('knowledgeAdminToken');await fetch('/auth/logout',{method:'POST'});location.href='/login'}
   send.addEventListener('click',()=>sendMessage());input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)sendMessage()});document.querySelectorAll('[data-prompt]').forEach(b=>b.addEventListener('click',()=>sendMessage(b.dataset.prompt)));document.addEventListener('keydown',e=>{if(e.key==='Escape')modal.style.display='none'});if(messages.querySelector('.msg'))welcome.style.display='none';checkPendingAction();setInterval(checkPendingAction,5000);input.focus();
 </script>
 </body>

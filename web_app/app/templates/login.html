@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <title>云旅智库 · 登录</title>
+  <style>
+    :root{--ink:#142033;--muted:#68758a;--line:#dfe6ef;--brand:#3157d5;--brand2:#6e86ef;--danger:#c53f4d;--paper:#fff;--shadow:0 28px 80px rgba(14,25,48,.18)}
+    *{box-sizing:border-box}html,body{min-height:100%}body{margin:0;color:var(--ink);font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:#eef2f8}
+    body:before{content:"";position:fixed;inset:0;background:radial-gradient(circle at 12% 15%,rgba(102,130,239,.28),transparent 31%),radial-gradient(circle at 88% 82%,rgba(24,172,140,.2),transparent 28%),linear-gradient(135deg,#0d1729 0 43%,#172a48 100%);z-index:-2}
+    body:after{content:"";position:fixed;inset:0;opacity:.18;background-image:linear-gradient(rgba(255,255,255,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.08) 1px,transparent 1px);background-size:42px 42px;mask-image:linear-gradient(to right,#000,transparent 70%);z-index:-1}
+    .shell{width:min(1120px,calc(100% - 36px));min-height:100dvh;margin:auto;display:grid;grid-template-columns:1.08fr .92fr;align-items:center;gap:72px;padding:42px 0}
+    .story{color:#fff}.brand{display:flex;align-items:center;gap:13px;margin-bottom:76px}.mark{width:46px;height:46px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.2);border-radius:15px;background:rgba(255,255,255,.1);box-shadow:inset 0 1px rgba(255,255,255,.15);font-size:21px}.brand strong{font-size:17px;letter-spacing:.03em}.brand span{display:block;margin-top:3px;color:#9eacc1;font-size:10px;letter-spacing:.17em}
+    .story h1{max-width:600px;margin:0;font-size:clamp(38px,5vw,65px);line-height:1.08;letter-spacing:-.055em}.story h1 em{color:#9fb2ff;font-style:normal}.story>p{max-width:550px;margin:25px 0 38px;color:#b8c3d3;font-size:15px;line-height:1.9}
+    .points{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.point{padding:15px;border:1px solid rgba(255,255,255,.1);border-radius:15px;background:rgba(255,255,255,.055);backdrop-filter:blur(10px)}.point b{display:block;margin-bottom:7px;color:#fff;font-size:12px}.point span{color:#9eabbf;font-size:10px;line-height:1.55}
+    .card{padding:36px;border:1px solid rgba(255,255,255,.5);border-radius:28px;background:rgba(255,255,255,.96);box-shadow:var(--shadow);backdrop-filter:blur(18px)}.eyebrow{color:var(--brand);font-size:10px;font-weight:800;letter-spacing:.16em}.card h2{margin:10px 0 8px;font-size:29px;letter-spacing:-.035em}.intro{margin:0 0 27px;color:var(--muted);font-size:13px;line-height:1.65}
+    .roles{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:23px}.role{padding:13px 14px;text-align:left;border:1px solid var(--line);border-radius:14px;background:#f8fafc;color:#667287;transition:.2s}.role:hover{border-color:#bbc8ef}.role.active{color:var(--brand);border-color:#aebef3;background:#edf2ff;box-shadow:inset 0 0 0 1px rgba(49,87,213,.05)}.role b{display:block;font-size:13px}.role small{display:block;margin-top:4px;color:inherit;font-size:10px;opacity:.78}
+    label{display:block;margin:0 0 8px;color:#455268;font-size:11px;font-weight:700}.field{margin-bottom:18px}.field input{width:100%;padding:14px 15px;color:var(--ink);border:1px solid var(--line);border-radius:13px;outline:0;background:#fbfcfe;transition:.2s}.field input:focus{border-color:#9badeb;background:#fff;box-shadow:0 0 0 4px rgba(49,87,213,.09)}#admin-field{display:none}
+    .submit{width:100%;padding:14px;color:#fff;border:0;border-radius:14px;background:linear-gradient(135deg,var(--brand),var(--brand2));box-shadow:0 12px 28px rgba(49,87,213,.24);font-weight:750;transition:.2s}.submit:hover{transform:translateY(-1px);box-shadow:0 15px 34px rgba(49,87,213,.3)}.submit:disabled{opacity:.55;cursor:wait;transform:none}.error{min-height:18px;margin:13px 2px 0;color:var(--danger);font-size:11px}.foot{margin-top:22px;padding-top:18px;border-top:1px solid var(--line);color:#96a0af;font-size:10px;line-height:1.6}
+    @media(max-width:850px){.shell{grid-template-columns:1fr;width:min(520px,calc(100% - 28px));gap:28px}.story{padding-top:25px}.brand{margin-bottom:38px}.story h1{font-size:39px}.story>p{margin-bottom:22px}.points{display:none}.card{padding:29px}}
+    @media(max-width:480px){.shell{width:100%;padding:0;display:block}.story{padding:30px 23px 62px}.brand{margin-bottom:42px}.story h1{font-size:35px}.story>p{font-size:13px}.card{margin-top:-34px;padding:27px 22px;min-height:52dvh;border-radius:28px 28px 0 0}.roles{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <section class="story">
+      <div class="brand"><div class="mark">✦</div><div><strong>云旅智库</strong><span>TRAVEL KNOWLEDGE CONSOLE</span></div></div>
+      <h1>让每一次回答，<br>都有<em>可靠依据</em>。</h1>
+      <p>面向旅行政策的智能问答与知识治理工作台。普通用户获得可追溯答案，管理员通过人工审批安全维护远端知识库。</p>
+      <div class="points"><div class="point"><b>Adaptive RAG</b><span>按问题难度选择检索策略</span></div><div class="point"><b>Evidence First</b><span>回答绑定知识库证据</span></div><div class="point"><b>HITL Guard</b><span>写操作必须人工确认</span></div></div>
+    </section>
+    <section class="card" aria-labelledby="login-title">
+      <div class="eyebrow">WELCOME BACK</div><h2 id="login-title">进入工作台</h2><p class="intro">选择你的使用身份。管理员身份需要验证环境变量中配置的令牌。</p>
+      <div class="roles" role="radiogroup" aria-label="登录角色"><button class="role active" type="button" data-role="customer"><b>普通用户</b><small>查询旅行政策</small></button><button class="role" type="button" data-role="admin"><b>知识管理员</b><small>治理与审批</small></button></div>
+      <form id="login-form">
+        <div class="field"><label for="display-name">显示名称</label><input id="display-name" maxlength="40" autocomplete="name" placeholder="例如：旅行顾问" required autofocus></div>
+        <div class="field" id="admin-field"><label for="admin-token">管理员令牌</label><input id="admin-token" type="password" autocomplete="current-password" placeholder="KNOWLEDGE_ADMIN_TOKEN"></div>
+        <button class="submit" id="submit" type="submit">进入知识问答</button><div class="error" id="error" role="alert"></div>
+      </form>
+      <div class="foot">管理员令牌仅用于本次浏览器会话和接口鉴权，不会写入聊天历史或知识操作审计。</div>
+    </section>
+  </main>
+  <script>
+    let role='customer';const roles=[...document.querySelectorAll('.role')],adminField=document.getElementById('admin-field'),token=document.getElementById('admin-token'),submit=document.getElementById('submit'),error=document.getElementById('error');
+    roles.forEach(button=>button.addEventListener('click',()=>{role=button.dataset.role;roles.forEach(item=>item.classList.toggle('active',item===button));adminField.style.display=role==='admin'?'block':'none';token.required=role==='admin';submit.textContent=role==='admin'?'进入治理工作台':'进入知识问答';error.textContent='';if(role==='admin')token.focus()}));
+    document.getElementById('login-form').addEventListener('submit',async event=>{event.preventDefault();error.textContent='';submit.disabled=true;const adminToken=token.value;try{const response=await fetch('/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({display_name:document.getElementById('display-name').value,role,admin_token:adminToken})});const data=await response.json();if(!response.ok)throw new Error(data.detail||'登录失败');if(role==='admin')sessionStorage.setItem('knowledgeAdminToken',adminToken);else sessionStorage.removeItem('knowledgeAdminToken');location.href='/'}catch(err){error.textContent=err.message}finally{submit.disabled=false}});
+  </script>
+</body>
+</html>

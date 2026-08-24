@@ -82,12 +82,26 @@ uv pip install --python .venv\Scripts\python.exe "langgraph-cli[inmem]==0.1.79"
 .\.venv\Scripts\uvicorn.exe web_app.app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
+如果 `8000` 已被其他项目占用，可改用空闲端口，例如 `--port 8765`，并访问
+<http://127.0.0.1:8765>。端口不同不会影响 LangGraph API 的 `2024` 端口。
+
 访问：
 
 - Web：<http://127.0.0.1:8000>
 - API 文档：<http://127.0.0.1:8000/docs>
 - LangGraph API：<http://127.0.0.1:2024>
 - Studio：<https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024>
+
+## 登录与角色
+
+打开 Web 后会先进入登录页：
+
+- **普通用户**：填写显示名称即可进入，只能进行知识问答。
+- **知识管理员**：填写显示名称和 `.env` 中的 `KNOWLEDGE_ADMIN_TOKEN`，可切换到知识治理模式。
+
+管理员令牌只保存在当前浏览器标签页的 `sessionStorage` 中，用于为
+`/admin/chat` 和审批接口设置 `X-Admin-Token`；服务端会同时校验当前会话的管理员角色。
+退出登录后，浏览器中的令牌和服务端登录状态都会清除。
 
 ## 普通知识问答
 
@@ -104,7 +118,7 @@ uv pip install --python .venv\Scripts\python.exe "langgraph-cli[inmem]==0.1.79"
 
 ### Web 页面
 
-输入以 `/admin ` 开头的命令，页面会要求输入 `KNOWLEDGE_ADMIN_TOKEN`：
+使用管理员身份登录，切换到“知识治理”模式后直接输入治理命令：
 
 ```text
 /admin 发布知识库文档 flight_change_policy.md

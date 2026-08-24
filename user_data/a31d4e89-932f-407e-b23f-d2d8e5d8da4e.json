@@ -1,95 +1,13 @@
 {
   "session_id": "a31d4e89-932f-407e-b23f-d2d8e5d8da4e",
-  "chat_history": [
-    {
-      "timestamp": "2026-08-24T16:14:31.320946",
-      "user_message": "\u4f60\u662f\u8c01",
-      "ai_response": "\u6211\u662f\u4f60\u7684\u65c5\u884c\u5ba2\u670d\u52a9\u624b\uff0c\u6709\u4ec0\u4e48\u53ef\u4ee5\u5e2e\u4f60\u7684\u5417\uff1f"
-    },
-    {
-      "timestamp": "2026-08-24T16:14:50.247136",
-      "user_message": "\u6211\u6709\u54ea\u4e9b\u673a\u7968",
-      "ai_response": "\u60a8\u597d\uff0c\u60a8\u76ee\u524d\u67091\u5f20\u673a\u7968\uff0c\u4fe1\u606f\u5982\u4e0b\uff1a\n\n- **\u822a\u73ed\u53f7**\uff1aUA500  \n- **\u884c\u7a0b**\uff1a\u7ebd\u7ea6\u80af\u5c3c\u8fea\u673a\u573a\uff08JFK\uff09 \u2192 \u65e7\u91d1\u5c71\u673a\u573a\uff08SFO\uff09  \n- **\u8d77\u98de\u65f6\u95f4**\uff1a2025\u5e749\u67082\u65e5 08:00  \n- **\u5230\u8fbe\u65f6\u95f4**\uff1a2025\u5e749\u67082\u65e5 14:00  \n- **\u8231\u4f4d**\uff1a\u5546\u52a1\u8231  \n- **\u72b6\u6001**\uff1a\u5df2\u8ba1\u5212\uff08Scheduled\uff09  \n\n\u8bf7\u95ee\u8fd8\u9700\u8981\u5176\u4ed6\u5e2e\u52a9\u5417\uff1f"
-    },
-    {
-      "timestamp": "2026-08-24T16:15:29.365976",
-      "user_message": "\u6539\u5230\u522b\u7684\u65e5\u671f",
-      "ai_response": "\u6267\u884c\u8fd9\u9879\u8bf7\u6c42\u524d\u8fd8\u9700\u8981\uff1a\u76ee\u6807\u65e5\u671f\u3002\u8bf7\u8865\u5145\u540e\u518d\u8bd5\u3002"
-    },
-    {
-      "timestamp": "2026-08-24T16:15:44.006061",
-      "user_message": "\u6539\u52309\u67083\u53f7",
-      "ai_response": "\u60a8\u597d\uff0c\u67e5\u8be2\u5230\u60a8\u6709\u4e00\u5f20\u673a\u7968\uff08\u7968\u53f7TKT002\uff0c\u822a\u73edUA500\uff09\uff0c\u539f\u5b9a\u4e8e2025\u5e749\u67082\u65e508:00\u4ece\u7ebd\u7ea6\uff08JFK\uff09\u98de\u5f80\u65e7\u91d1\u5c71\uff08SFO\uff09\uff0c\u9884\u8ba114:00\u5230\u8fbe\uff0c\u8231\u4f4d\u4e3a\u5546\u52a1\u8231\uff0c\u72b6\u6001\u4e3a\u8ba1\u5212\u4e2d\u3002\n\n\u60a8\u5e0c\u671b\u6539\u7b7e\u52309\u67083\u65e5\uff0c\u8bf7\u95ee\u60a8\u9700\u8981\u6539\u52309\u67083\u65e5\u7684\u5177\u4f53\u4ec0\u4e48\u65f6\u95f4\uff1f\u6211\u53ef\u4ee5\u5e2e\u60a8\u67e5\u8be2\u5f53\u5929\u53ef\u6539\u7b7e\u7684\u822a\u73ed\u3002"
-    },
-    {
-      "timestamp": "2026-08-24T16:15:54.747583",
-      "user_message": "\u90fd\u53ef\u4ee5",
-      "ai_response": "\u4f60\u597d\uff01\u6709\u4ec0\u4e48\u53ef\u4ee5\u5e2e\u4f60\u7684\u5417\uff1f\u5982\u679c\u662f\u5173\u4e8e\u65c5\u884c\u653f\u7b56\u6216\u8ba2\u5355\u7684\u95ee\u9898\uff0c\u8bf7\u5177\u4f53\u8bf4\u660e\uff0c\u6211\u4f1a\u5c3d\u529b\u534f\u52a9\u3002"
-    }
-  ],
+  "chat_history": [],
   "pending_action": null,
   "user_decision": null,
-  "operation_log": [
-    {
-      "type": "user_input",
-      "title": "User Message",
-      "content": "\u4f60\u662f\u8c01",
-      "timestamp": "2026-08-24T16:14:29.511748"
-    },
-    {
-      "type": "ai_response",
-      "title": "AI Response",
-      "content": "\u6211\u662f\u4f60\u7684\u65c5\u884c\u5ba2\u670d\u52a9\u624b\uff0c\u6709\u4ec0\u4e48\u53ef\u4ee5\u5e2e\u4f60\u7684\u5417\uff1f",
-      "timestamp": "2026-08-24T16:14:31.316022"
-    },
-    {
-      "type": "user_input",
-      "title": "User Message",
-      "content": "\u6211\u6709\u54ea\u4e9b\u673a\u7968",
-      "timestamp": "2026-08-24T16:14:44.437767"
-    },
-    {
-      "type": "ai_response",
-      "title": "AI Response",
-      "content": "\u60a8\u597d\uff0c\u60a8\u76ee\u524d\u67091\u5f20\u673a\u7968\uff0c\u4fe1\u606f\u5982\u4e0b\uff1a\n\n- **\u822a\u73ed\u53f7**\uff1aUA500  \n- **\u884c\u7a0b**\uff1a\u7ebd\u7ea6\u80af\u5c3c\u8fea\u673a\u573a\uff08JFK\uff09 \u2192 \u65e7\u91d1\u5c71\u673a\u573a\uff08SFO\uff09  \n- **\u8d77\u98de\u65f6\u95f4**\uff1a2025\u5e749\u67082\u65e5 08:00  \n- **\u5230\u8fbe\u65f6\u95f4**\uff1a2025\u5e749\u67082\u65e5 14:00  \n- **\u8231\u4f4d**\uff1a\u5546\u52a1\u8231  \n- **\u72b6\u6001**\uff1a\u5df2\u8ba1\u5212\uff08Scheduled\uff09  \n\n\u8bf7\u95ee\u8fd8\u9700\u8981\u5176\u4ed6\u5e2e\u52a9\u5417\uff1f",
-      "timestamp": "2026-08-24T16:14:50.246162"
-    },
-    {
-      "type": "user_input",
-      "title": "User Message",
-      "content": "\u6539\u5230\u522b\u7684\u65e5\u671f",
-      "timestamp": "2026-08-24T16:15:23.641187"
-    },
-    {
-      "type": "ai_response",
-      "title": "AI Response",
-      "content": "\u6267\u884c\u8fd9\u9879\u8bf7\u6c42\u524d\u8fd8\u9700\u8981\uff1a\u76ee\u6807\u65e5\u671f\u3002\u8bf7\u8865\u5145\u540e\u518d\u8bd5\u3002",
-      "timestamp": "2026-08-24T16:15:29.365976"
-    },
-    {
-      "type": "user_input",
-      "title": "User Message",
-      "content": "\u6539\u52309\u67083\u53f7",
-      "timestamp": "2026-08-24T16:15:38.432930"
-    },
-    {
-      "type": "ai_response",
-      "title": "AI Response",
-      "content": "\u60a8\u597d\uff0c\u67e5\u8be2\u5230\u60a8\u6709\u4e00\u5f20\u673a\u7968\uff08\u7968\u53f7TKT002\uff0c\u822a\u73edUA500\uff09\uff0c\u539f\u5b9a\u4e8e2025\u5e749\u67082\u65e508:00\u4ece\u7ebd\u7ea6\uff08JFK\uff09\u98de\u5f80\u65e7\u91d1\u5c71\uff08SFO\uff09\uff0c\u9884\u8ba114:00\u5230\u8fbe\uff0c\u8231\u4f4d\u4e3a\u5546\u52a1\u8231\uff0c\u72b6\u6001\u4e3a\u8ba1\u5212\u4e2d\u3002\n\n\u60a8\u5e0c\u671b\u6539\u7b7e\u52309\u67083\u65e5\uff0c\u8bf7\u95ee\u60a8\u9700\u8981\u6539\u52309\u67083\u65e5\u7684\u5177\u4f53\u4ec0\u4e48\u65f6\u95f4\uff1f\u6211\u53ef\u4ee5\u5e2e\u60a8\u67e5\u8be2\u5f53\u5929\u53ef\u6539\u7b7e\u7684\u822a\u73ed\u3002",
-      "timestamp": "2026-08-24T16:15:44.006061"
-    },
-    {
-      "type": "user_input",
-      "title": "User Message",
-      "content": "\u90fd\u53ef\u4ee5",
-      "timestamp": "2026-08-24T16:15:51.173455"
-    },
-    {
-      "type": "ai_response",
-      "title": "AI Response",
-      "content": "\u4f60\u597d\uff01\u6709\u4ec0\u4e48\u53ef\u4ee5\u5e2e\u4f60\u7684\u5417\uff1f\u5982\u679c\u662f\u5173\u4e8e\u65c5\u884c\u653f\u7b56\u6216\u8ba2\u5355\u7684\u95ee\u9898\uff0c\u8bf7\u5177\u4f53\u8bf4\u660e\uff0c\u6211\u4f1a\u5c3d\u529b\u534f\u52a9\u3002",
-      "timestamp": "2026-08-24T16:15:54.745973"
-    }
-  ],
-  "created_at": "2026-08-24T16:14:20.327894"
+  "operation_log": [],
+  "created_at": "2026-08-24T17:16:33.201522",
+  "profile": {
+    "display_name": "\u6d4b\u8bd5\u7528\u6237",
+    "role": "customer",
+    "authenticated": true
+  }
 }

@@ -3,7 +3,6 @@ name = "web-app"
 version = "0.1.0"
 description = "Web interface for the Multi-Agent RAG Customer Support System"
 authors = ["Your Name <your.email@example.com>"]
-readme = "README.md"
 packages = [{include = "app"}]
 
 [tool.poetry.dependencies]
