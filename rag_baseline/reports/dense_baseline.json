@@ -1,0 +1,53 @@
+{
+  "generated_at": "2026-08-23T02:32:21.711985+00:00",
+  "config": {
+    "collection": "synthetic_travel_policies_dense_v1",
+    "embedding_model": "qwen3.7-text-embedding",
+    "embedding_dimensions": 1024,
+    "candidate_chunks": 40,
+    "max_documents": 10
+  },
+  "dataset": {
+    "examples": 180,
+    "answerable": 150,
+    "abstain": 30
+  },
+  "embedding_batch_ms": 32730.04220800067,
+  "retrieval": {
+    "recall@1": 0.9066666666666666,
+    "hit@1": 0.9266666666666666,
+    "recall@2": 0.9833333333333333,
+    "hit@2": 0.9866666666666667,
+    "recall@3": 1.0,
+    "hit@3": 1.0,
+    "recall@5": 1.0,
+    "hit@5": 1.0,
+    "recall@10": 1.0,
+    "hit@10": 1.0,
+    "mrr": 0.961111111111111,
+    "ndcg@10": 0.9706539238086087
+  },
+  "latency_ms": {
+    "mean": 830.5195441831731,
+    "p50": 801.8138539991924,
+    "p95": 1541.8964788550506,
+    "min": 349.99524999875575,
+    "max": 2029.035958010354
+  },
+  "top1_score": {
+    "answerable": {
+      "mean": 0.7062267986666667,
+      "p50": 0.70727445,
+      "p95": 0.8185326549999999,
+      "min": 0.51509416,
+      "max": 0.8583763
+    },
+    "negative": {
+      "mean": 0.440056293,
+      "p50": 0.45213972,
+      "p95": 0.58863973,
+      "min": 0.21615341,
+      "max": 0.6070031
+    }
+  }
+}

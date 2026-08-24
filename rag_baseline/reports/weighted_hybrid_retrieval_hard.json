@@ -1,0 +1,58 @@
+{
+  "name": "Weighted Hybrid Retrieval Hard",
+  "generated_at": "2026-08-23T03:31:00.865222+00:00",
+  "config": {
+    "method": "Dense+BM25+WeightedRRF",
+    "collection": "synthetic_travel_policies_dense_v1",
+    "embedding_model": "qwen3.7-text-embedding",
+    "tokenizer": "jieba_search+exact_tokens+character_bigrams",
+    "rrf_k": 60,
+    "dense_weight": 0.7,
+    "bm25_weight": 0.3,
+    "candidate_chunks_per_channel": 40,
+    "max_documents": 10
+  },
+  "dataset": {
+    "file": "datasets/synthetic_travel/evaluation/retrieval_hard.jsonl",
+    "examples": 60,
+    "answerable": 50,
+    "abstain": 10
+  },
+  "retrieval": {
+    "recall@1": 0.71,
+    "hit@1": 0.9,
+    "recall@2": 0.91,
+    "hit@2": 0.98,
+    "recall@3": 0.94,
+    "hit@3": 0.98,
+    "recall@5": 0.98,
+    "hit@5": 1.0,
+    "recall@10": 0.98,
+    "hit@10": 1.0,
+    "mrr": 0.945,
+    "ndcg@10": 0.933885659120216
+  },
+  "latency_ms": {
+    "mean": 413.03732908248395,
+    "p50": 373.43145849445136,
+    "p95": 456.6614749914144,
+    "min": 365.8694170007948,
+    "max": 1428.15837499802
+  },
+  "top1_score": {
+    "answerable": {
+      "mean": 0.016310255542609457,
+      "p50": 0.016393442622950817,
+      "p95": 0.016393442622950817,
+      "min": 0.015776209677419356,
+      "max": 0.016393442622950817
+    },
+    "negative": {
+      "mean": 0.016367001586462187,
+      "p50": 0.016393442622950817,
+      "p95": 0.016393442622950817,
+      "min": 0.016208355367530406,
+      "max": 0.016393442622950817
+    }
+  }
+}

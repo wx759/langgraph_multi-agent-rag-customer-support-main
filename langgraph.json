@@ -1,0 +1,8 @@
+{
+  "$schema": "https://langgra.ph/schema.json",
+  "dependencies": ["."],
+  "graphs": {
+    "customer_support": "./customer_support_chat/app/graph.py:langgraph_app"
+  },
+  "env": ".env"
+}

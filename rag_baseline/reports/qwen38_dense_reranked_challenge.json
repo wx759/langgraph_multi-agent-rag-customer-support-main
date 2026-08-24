@@ -1,0 +1,56 @@
+{
+  "name": "Qwen38 Dense Reranked Challenge",
+  "generated_at": "2026-08-23T04:05:18.515280+00:00",
+  "config": {
+    "method": "Dense+ListwiseLLMReranker",
+    "reranker_model": "qwen3.8-max",
+    "candidate_documents": 10,
+    "source_predictions": "rag_baseline/reports/dense_challenge_predictions.jsonl",
+    "model_calls": 59,
+    "cache_hits": 1,
+    "latency_scope": "model_inference"
+  },
+  "dataset": {
+    "file": "rag_baseline/reports/dense_challenge_predictions.jsonl",
+    "examples": 60,
+    "answerable": 48,
+    "abstain": 12
+  },
+  "retrieval": {
+    "recall@1": 0.8229166666666666,
+    "hit@1": 0.9583333333333334,
+    "recall@2": 0.96875,
+    "hit@2": 1.0,
+    "recall@3": 0.9895833333333334,
+    "hit@3": 1.0,
+    "recall@5": 1.0,
+    "hit@5": 1.0,
+    "recall@10": 1.0,
+    "hit@10": 1.0,
+    "mrr": 0.9791666666666666,
+    "ndcg@10": 0.9816935887848951
+  },
+  "latency_ms": {
+    "mean": 1397.0410603826167,
+    "p50": 1271.1646245079464,
+    "p95": 2219.299764600143,
+    "min": 0.046083005145192146,
+    "max": 4070.304542008671
+  },
+  "top1_score": {
+    "answerable": {
+      "mean": 0.719750705,
+      "p50": 0.7276109749999999,
+      "p95": 0.8059782595,
+      "min": 0.560634,
+      "max": 0.827929
+    },
+    "negative": {
+      "mean": 0.6126303108333333,
+      "p50": 0.6160823200000001,
+      "p95": 0.6768256935,
+      "min": 0.47842228,
+      "max": 0.681824
+    }
+  }
+}

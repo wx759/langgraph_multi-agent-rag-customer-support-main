@@ -1,0 +1,56 @@
+{
+  "name": "Hybrid Standard",
+  "generated_at": "2026-08-23T03:24:11.425609+00:00",
+  "config": {
+    "method": "Dense+BM25+RRF",
+    "collection": "synthetic_travel_policies_dense_v1",
+    "embedding_model": "qwen3.7-text-embedding",
+    "tokenizer": "jieba_search+exact_tokens+character_bigrams",
+    "rrf_k": 60,
+    "candidate_chunks_per_channel": 40,
+    "max_documents": 10
+  },
+  "dataset": {
+    "file": "datasets/synthetic_travel/evaluation/retrieval_eval.jsonl",
+    "examples": 180,
+    "answerable": 150,
+    "abstain": 30
+  },
+  "retrieval": {
+    "recall@1": 0.8666666666666667,
+    "hit@1": 0.8866666666666667,
+    "recall@2": 0.9533333333333334,
+    "hit@2": 0.96,
+    "recall@3": 0.97,
+    "hit@3": 0.9733333333333334,
+    "recall@5": 0.9833333333333333,
+    "hit@5": 0.9866666666666667,
+    "recall@10": 1.0,
+    "hit@10": 1.0,
+    "mrr": 0.9327222222222222,
+    "ndcg@10": 0.9478713609147968
+  },
+  "latency_ms": {
+    "mean": 395.12188079493677,
+    "p50": 364.63904150150483,
+    "p95": 514.5228372086414,
+    "min": 354.34287499811035,
+    "max": 1406.0201249958482
+  },
+  "top1_score": {
+    "answerable": {
+      "mean": 0.03265999561255145,
+      "p50": 0.03278688524590164,
+      "p95": 0.03278688524590164,
+      "min": 0.03057889822595705,
+      "max": 0.03278688524590164
+    },
+    "negative": {
+      "mean": 0.032006840296997456,
+      "p50": 0.032266458495966696,
+      "p95": 0.03278688524590164,
+      "min": 0.03028233151183971,
+      "max": 0.03278688524590164
+    }
+  }
+}

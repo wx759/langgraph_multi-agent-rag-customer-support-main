@@ -1,0 +1,55 @@
+{
+  "name": "Dense Challenge",
+  "generated_at": "2026-08-23T03:10:01.992599+00:00",
+  "config": {
+    "collection": "synthetic_travel_policies_dense_v1",
+    "embedding_model": "qwen3.7-text-embedding",
+    "embedding_dimensions": 1024,
+    "candidate_chunks": 40,
+    "max_documents": 10
+  },
+  "dataset": {
+    "file": "datasets/synthetic_travel/evaluation/retrieval_challenge.jsonl",
+    "examples": 60,
+    "answerable": 48,
+    "abstain": 12
+  },
+  "embedding_batch_ms": 11936.037207997288,
+  "retrieval": {
+    "recall@1": 0.6666666666666666,
+    "hit@1": 0.7916666666666666,
+    "recall@2": 0.9583333333333334,
+    "hit@2": 1.0,
+    "recall@3": 0.96875,
+    "hit@3": 1.0,
+    "recall@5": 0.9895833333333334,
+    "hit@5": 1.0,
+    "recall@10": 1.0,
+    "hit@10": 1.0,
+    "mrr": 0.8958333333333334,
+    "ndcg@10": 0.9187615688941194
+  },
+  "latency_ms": {
+    "mean": 415.1550756328409,
+    "p50": 364.6582494984614,
+    "p95": 598.6488065565934,
+    "min": 355.66154099069536,
+    "max": 1515.753040992422
+  },
+  "top1_score": {
+    "answerable": {
+      "mean": 0.736308375,
+      "p50": 0.73457005,
+      "p95": 0.814822935,
+      "min": 0.5898043,
+      "max": 0.827929
+    },
+    "negative": {
+      "mean": 0.6183998483333334,
+      "p50": 0.631225475,
+      "p95": 0.6768256935,
+      "min": 0.49116337,
+      "max": 0.681824
+    }
+  }
+}

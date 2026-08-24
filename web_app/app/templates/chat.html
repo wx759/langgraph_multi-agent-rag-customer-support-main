@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f4f7fb">
+  <title>云旅 · 智能旅行助手</title>
+  <style>
+    :root {
+      --navy:#16213c; --navy-soft:#253456; --blue:#4263eb; --blue-dark:#3151d6;
+      --sky:#eef3ff; --ink:#192235; --muted:#758096; --line:#e5eaf2;
+      --surface:#fff; --canvas:#f4f7fb; --green:#12a478;
+      --shadow:0 20px 60px rgba(28,42,74,.09);
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{margin:0;overflow:hidden;color:var(--ink);font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--canvas)}
+    button,input{font:inherit}
+    button{cursor:pointer}
+    .app{height:100dvh;display:grid;grid-template-columns:258px minmax(0,1fr)}
+
+    .sidebar{position:relative;display:flex;min-height:0;flex-direction:column;padding:28px 22px;color:var(--ink);border-right:1px solid #e1e7f0;background:linear-gradient(165deg,#fbfcff 0%,#f2f5fb 72%,#eaf0ff 130%);overflow:hidden}
+    .sidebar:after{content:"";position:absolute;right:-160px;bottom:-190px;width:360px;height:360px;border:1px solid rgba(66,99,235,.07);border-radius:50%;box-shadow:0 0 0 48px rgba(66,99,235,.022),0 0 0 96px rgba(66,99,235,.016)}
+    .brand{position:relative;z-index:1;display:flex;align-items:center;gap:13px}
+    .brand-mark{width:43px;height:43px;display:grid;place-items:center;border-radius:14px;color:#fff;background:linear-gradient(145deg,var(--blue),#7187f6);box-shadow:0 10px 25px rgba(66,99,235,.2);font-size:20px}
+    .brand-name{font-size:17px;font-weight:760;letter-spacing:.01em}
+    .brand-sub{margin-top:3px;color:#99a3b5;font-size:9px;letter-spacing:.14em}
+    .new-chat{position:relative;z-index:1;width:100%;margin:31px 0 34px;padding:12px;color:var(--blue);border:1px solid #d5defd;border-radius:13px;background:#f0f4ff;transition:.2s}
+    .new-chat:hover{border-color:#bdcafd;background:#e7edff;transform:translateY(-1px)}
+    .nav-label{margin:0 11px 11px;color:#a0a9b8;font-size:10px;font-weight:700;letter-spacing:.14em}
+    .nav{position:relative;z-index:1;display:grid;gap:7px}
+    .nav-item{display:flex;align-items:center;gap:12px;padding:11px 13px;border-radius:12px;color:#69758b;font-size:13px}
+    .nav-item.active{color:var(--blue);background:#e8eeff;box-shadow:inset 0 0 0 1px rgba(66,99,235,.05);font-weight:650}
+    .nav-icon{width:22px;color:#8995aa;text-align:center}.nav-item.active .nav-icon{color:var(--blue)}
+    .status{position:relative;z-index:1;margin-top:auto;padding:14px 15px;border:1px solid #dce8e3;border-radius:14px;background:#f2faf7}
+    .status strong{display:flex;align-items:center;gap:9px;font-size:12px}
+    .status p{margin:7px 0 0 17px;color:#87958f;font-size:10px}
+    .dot{width:8px;height:8px;border-radius:50%;background:#52dfb3;box-shadow:0 0 0 5px rgba(82,223,179,.12)}
+
+    .workspace{min-width:0;min-height:0;height:100dvh;padding:14px}
+    .chat{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid rgba(221,227,237,.88);border-radius:24px;background:rgba(255,255,255,.92);box-shadow:var(--shadow)}
+    .chat-head{height:76px;display:flex;align-items:center;justify-content:space-between;flex:0 0 auto;padding:0 30px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.86);backdrop-filter:blur(14px)}
+    .identity{display:flex;align-items:center;gap:13px}
+    .avatar{width:42px;height:42px;display:grid;place-items:center;border-radius:14px;color:#fff;background:linear-gradient(145deg,var(--blue),#7187f6);box-shadow:0 9px 22px rgba(66,99,235,.22);font-size:18px}
+    .name{font-size:15px;font-weight:750}
+    .online{display:flex;align-items:center;gap:6px;margin-top:4px;color:var(--muted);font-size:11px}
+    .online:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--green)}
+    .reset{width:39px;height:39px;display:grid;place-items:center;color:#647086;border:1px solid var(--line);border-radius:12px;background:#fff;transition:.2s}
+    .reset:hover{color:var(--blue);border-color:#cbd5ff;background:var(--sky)}
+
+    .messages{flex:1 1 0;min-height:0;padding:34px clamp(24px,6vw,90px) 24px;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
+    .messages::-webkit-scrollbar{width:6px}
+    .messages::-webkit-scrollbar-thumb{background:#d8deea;border-radius:8px}
+    .conversation{width:min(100%,920px);margin:0 auto}
+    .welcome{max-width:760px;margin:clamp(24px,7vh,74px) auto 30px;text-align:center}
+    .welcome-icon{width:58px;height:58px;display:grid;place-items:center;margin:0 auto 19px;border-radius:19px;color:#fff;background:linear-gradient(145deg,var(--blue),#7187f6);box-shadow:0 14px 34px rgba(66,99,235,.22);font-size:24px}
+    .welcome h1{margin:0;font-size:clamp(26px,3vw,36px);letter-spacing:-.04em}
+    .welcome p{max-width:560px;margin:12px auto 0;color:var(--muted);font-size:14px;line-height:1.75}
+    .prompts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;max-width:720px;margin:27px auto 0}
+    .prompt{display:flex;align-items:center;gap:12px;padding:14px 15px;text-align:left;color:#414d64;border:1px solid var(--line);border-radius:15px;background:#fff;box-shadow:0 6px 18px rgba(38,53,89,.035);transition:.2s}
+    .prompt:hover{transform:translateY(-2px);border-color:#c7d2ff;box-shadow:0 11px 27px rgba(42,62,115,.08)}
+    .prompt b{width:34px;height:34px;display:grid;place-items:center;flex:0 0 auto;border-radius:10px;color:var(--blue);background:var(--sky);font-size:14px}
+    .prompt span{font-size:12px;line-height:1.45}
+
+    .msg{display:flex;align-items:flex-start;gap:11px;margin:0 0 24px;animation:enter .24s ease both}
+    .msg.user{justify-content:flex-end}
+    .msg-avatar{width:31px;height:31px;display:grid;place-items:center;flex:0 0 auto;margin-top:2px;border-radius:10px;color:var(--blue);background:var(--sky);font-size:13px}
+    .bubble{max-width:min(82%,760px);padding:14px 17px;border:1px solid #e8edf4;border-radius:7px 18px 18px;background:#f3f6fa;color:#202a3d;font-size:14px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
+    .user .bubble{max-width:70%;color:#fff;border:0;border-radius:18px 7px 18px 18px;background:linear-gradient(135deg,var(--blue),#5575f3);box-shadow:0 10px 24px rgba(66,99,235,.16)}
+    @keyframes enter{from{opacity:0;transform:translateY(7px)}}
+
+    .composer-area{flex:0 0 auto;padding:10px clamp(22px,6vw,90px) 20px;background:linear-gradient(180deg,rgba(255,255,255,0),#fff 24%)}
+    .composer-inner{width:min(100%,920px);margin:auto}
+    .loading{display:none;align-items:center;gap:9px;margin:0 0 9px 42px;color:var(--muted);font-size:11px}
+    .dots{display:flex;gap:4px;padding:8px 10px;border-radius:11px;background:#eff3f8}
+    .dots i{width:4px;height:4px;border-radius:50%;background:#8490a5;animation:bounce 1.2s infinite}
+    .dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+    @keyframes bounce{50%{transform:translateY(-3px);opacity:.45}}
+    .composer{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 18px;border:1px solid #dce3ee;border-radius:18px;background:#fff;box-shadow:0 10px 34px rgba(34,49,81,.09);transition:.2s}
+    .composer:focus-within{border-color:#aebdff;box-shadow:0 12px 38px rgba(66,99,235,.13)}
+    #user-input{width:100%;padding:8px 0;color:var(--ink);border:0;outline:0;background:transparent;font-size:14px}
+    #user-input::placeholder{color:#a2abbb}
+    #send-btn{width:42px;height:42px;display:grid;place-items:center;flex:0 0 auto;color:#fff;border:0;border-radius:13px;background:var(--blue);box-shadow:0 8px 18px rgba(66,99,235,.25);transition:.2s}
+    #send-btn:hover{background:var(--blue-dark);transform:translateY(-1px)}
+    #send-btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+    .note{margin:9px auto 0;color:#a2aabb;text-align:center;font-size:10px}
+
+    .modal{display:none;position:fixed;inset:0;z-index:1000;align-items:center;justify-content:center;padding:20px;background:rgba(15,23,42,.48);backdrop-filter:blur(7px)}
+    .modal-card{width:min(470px,100%);padding:25px;border-radius:21px;background:#fff;box-shadow:0 25px 80px rgba(12,20,40,.25)}
+    .modal-icon{width:43px;height:43px;display:grid;place-items:center;border-radius:13px;color:#a66b0a;background:#fff4d9;font-size:19px}
+    .modal h3{margin:16px 0 7px;font-size:18px}.modal p{margin:0 0 16px;color:var(--muted);font-size:12px;line-height:1.65}
+    #pending-action-details{max-height:220px;padding:13px;border-radius:13px;background:#f5f7fb;overflow:auto;color:#4f5d73;font-size:11px}
+    .modal-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+    .modal-actions button{padding:11px;border-radius:11px;font-weight:650}
+    .reject{color:#59667b;border:1px solid var(--line);background:#fff}.approve{color:#fff;border:1px solid var(--blue);background:var(--blue)}
+
+    @media(max-width:900px){.app{grid-template-columns:82px minmax(0,1fr)}.sidebar{padding:22px 14px}.brand{justify-content:center}.brand-copy,.nav-label,.nav-text,.status,.new-chat{display:none}.nav{margin-top:35px}.nav-item{justify-content:center;padding:13px}.nav-icon{font-size:17px}.workspace{padding:8px}.chat{border-radius:19px}}
+    @media(max-width:640px){body{overflow:auto}.app{display:block}.sidebar{display:none}.workspace{height:100dvh;padding:0}.chat{border:0;border-radius:0;box-shadow:none}.chat-head{height:68px;padding:0 16px}.messages{padding:23px 15px 18px}.welcome{margin-top:24px}.prompts{grid-template-columns:1fr}.prompt:nth-child(n+4){display:none}.bubble{max-width:88%;font-size:13px}.user .bubble{max-width:84%}.composer-area{padding:8px 12px 12px}.note{display:none}}
+  </style>
+</head>
+<body>
+<main class="app">
+  <aside class="sidebar" aria-label="服务导航">
+    <div class="brand"><div class="brand-mark">✦</div><div class="brand-copy"><div class="brand-name">云旅助手</div><div class="brand-sub">AI TRAVEL CONCIERGE</div></div></div>
+    <button class="new-chat" onclick="startNewChat()">＋ 开始新对话</button>
+    <div class="nav-label">服务能力</div>
+    <nav class="nav">
+      <div class="nav-item active"><span class="nav-icon">⌁</span><span class="nav-text">智能对话</span></div>
+      <div class="nav-item"><span class="nav-icon">✈</span><span class="nav-text">航班服务</span></div>
+      <div class="nav-item"><span class="nav-icon">▣</span><span class="nav-text">酒店预订</span></div>
+      <div class="nav-item"><span class="nav-icon">◈</span><span class="nav-text">租车服务</span></div>
+      <div class="nav-item"><span class="nav-icon">⌖</span><span class="nav-text">行程推荐</span></div>
+    </nav>
+    <div class="status"><strong><span class="dot"></span>服务运行正常</strong><p>AI 助手与知识库已连接</p></div>
+  </aside>
+
+  <div class="workspace">
+    <section class="chat">
+      <header class="chat-head">
+        <div class="identity"><div class="avatar">✦</div><div><div class="name">智能旅行顾问</div><div class="online">在线 · 通常几秒内回复</div></div></div>
+        <button class="reset" title="清空当前界面" aria-label="清空当前界面" onclick="startNewChat()">↻</button>
+      </header>
+
+      <div id="chat-messages" class="messages" aria-live="polite"><div class="conversation">
+        <div id="welcome" class="welcome">
+          <div class="welcome-icon">✦</div>
+          <h1>今天需要什么帮助？</h1>
+          <p>查询航班与预订、了解酒店和租车服务，或从政策知识库中获得有依据的旅行建议。</p>
+          <div class="prompts">
+            <button class="prompt" data-prompt="帮我查询可用的航班信息"><b>✈</b><span>查询近期可用航班</span></button>
+            <button class="prompt" data-prompt="介绍一下酒店预订和修改服务"><b>▣</b><span>了解酒店预订服务</span></button>
+            <button class="prompt" data-prompt="推荐一些适合旅行的活动和行程"><b>⌖</b><span>获取目的地行程灵感</span></button>
+            <button class="prompt" data-prompt="我可以修改或取消已有预订吗？"><b>?</b><span>咨询预订变更政策</span></button>
+          </div>
+        </div>
+        {% for message in chat_history %}<div class="msg user"><div class="bubble">{{ message.user_message }}</div></div><div class="msg assistant"><div class="msg-avatar">✦</div><div class="bubble">{{ message.ai_response }}</div></div>{% endfor %}
+      </div></div>
+
+      <div class="composer-area"><div class="composer-inner">
+        <div class="loading" id="loading-indicator"><div class="dots"><i></i><i></i><i></i></div>正在思考并查询相关信息…</div>
+        <div class="composer"><input id="user-input" maxlength="2000" autocomplete="off" placeholder="输入你的旅行问题…" aria-label="消息内容"><button id="send-btn" aria-label="发送消息">➤</button></div>
+        <div class="note">AI 生成内容仅供参考，涉及预订变更时会再次向你确认</div>
+      </div></div>
+    </section>
+  </div>
+</main>
+
+<div id="pending-action-modal" class="modal" role="dialog" aria-modal="true">
+  <div class="modal-card"><div class="modal-icon">!</div><h3>需要你的确认</h3><p>助手准备执行一项可能影响预订的操作，请核对详情后选择。</p><div id="pending-action-details"></div><div class="modal-actions"><button class="reject" onclick="rejectAction()">暂不执行</button><button class="approve" onclick="approveAction()">确认执行</button></div></div>
+</div>
+
+<script>
+  const messages=document.querySelector('#chat-messages .conversation'),welcome=document.getElementById('welcome'),input=document.getElementById('user-input'),send=document.getElementById('send-btn'),loading=document.getElementById('loading-indicator'),modal=document.getElementById('pending-action-modal'),details=document.getElementById('pending-action-details');
+  function addMessage(who,text){welcome.style.display='none';const row=document.createElement('div');row.className=`msg ${who}`;if(who!=='user'){const av=document.createElement('div');av.className='msg-avatar';av.textContent='✦';row.append(av)}const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=text;row.append(bubble);messages.append(row);messages.parentElement.scrollTop=messages.parentElement.scrollHeight}
+  async function sendMessage(prefill){const text=(prefill||input.value).trim();if(!text||send.disabled)return;input.disabled=send.disabled=true;loading.style.display='flex';addMessage('user',text);input.value='';try{const res=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text})}),data=await res.json();if(!res.ok||data.error)throw new Error(data.error||'请求失败');addMessage('assistant',data.response);checkPendingAction()}catch(e){addMessage('assistant',`抱歉，请求暂时没有成功。${e.message?' '+e.message:''}`)}finally{input.disabled=send.disabled=false;loading.style.display='none';input.focus()}}
+  function showAction(action){details.replaceChildren();const ul=document.createElement('ul');(action.tool_calls||[]).forEach(t=>{const li=document.createElement('li'),b=document.createElement('b');b.textContent=t.name;li.append(b,document.createTextNode(`：${JSON.stringify(t.args)}`));ul.append(li)});details.append(ul);modal.style.display='flex'}
+  async function checkPendingAction(){try{const data=await fetch('/pending-action').then(r=>r.json());if(data.pending_action)showAction(data.pending_action)}catch(e){console.warn(e)}}
+  async function decision(url){try{const data=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision:url.includes('approve')?'approve':'reject'})}).then(r=>r.json());modal.style.display='none';addMessage('assistant',data.error?`操作未完成：${data.error}`:data.response)}catch{addMessage('assistant','处理确认操作时发生错误，请稍后重试。')}}
+  const approveAction=()=>decision('/approve-action'),rejectAction=()=>decision('/reject-action');
+  function startNewChat(){messages.querySelectorAll('.msg').forEach(n=>n.remove());welcome.style.display='';input.value='';input.focus()}
+  send.addEventListener('click',()=>sendMessage());input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)sendMessage()});document.querySelectorAll('[data-prompt]').forEach(b=>b.addEventListener('click',()=>sendMessage(b.dataset.prompt)));document.addEventListener('keydown',e=>{if(e.key==='Escape')modal.style.display='none'});if(messages.querySelector('.msg'))welcome.style.display='none';checkPendingAction();setInterval(checkPendingAction,5000);input.focus();
+</script>
+</body>
+</html>

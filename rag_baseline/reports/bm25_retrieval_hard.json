@@ -1,0 +1,54 @@
+{
+  "name": "Bm25 Retrieval Hard",
+  "generated_at": "2026-08-23T03:20:37.066735+00:00",
+  "config": {
+    "method": "BM25Okapi",
+    "tokenizer": "jieba_search+exact_tokens+character_bigrams",
+    "chunks": 58,
+    "candidate_chunks": 40,
+    "max_documents": 10
+  },
+  "dataset": {
+    "file": "datasets/synthetic_travel/evaluation/retrieval_hard.jsonl",
+    "examples": 60,
+    "answerable": 50,
+    "abstain": 10
+  },
+  "retrieval": {
+    "recall@1": 0.63,
+    "hit@1": 0.8,
+    "recall@2": 0.8,
+    "hit@2": 0.94,
+    "recall@3": 0.87,
+    "hit@3": 0.96,
+    "recall@5": 0.93,
+    "hit@5": 0.98,
+    "recall@10": 0.98,
+    "hit@10": 1.0,
+    "mrr": 0.8835238095238096,
+    "ndcg@10": 0.8734767428506633
+  },
+  "latency_ms": {
+    "mean": 0.29696869920978014,
+    "p50": 0.29256250854814425,
+    "p95": 0.4010621501947753,
+    "min": 0.18858299881685525,
+    "max": 0.5390000005718321
+  },
+  "top1_score": {
+    "answerable": {
+      "mean": 33.9369294113564,
+      "p50": 34.12480701503735,
+      "p95": 54.17085915575378,
+      "min": 12.185169153451788,
+      "max": 67.21489563517906
+    },
+    "negative": {
+      "mean": 43.80669042010038,
+      "p50": 45.72936186877638,
+      "p95": 63.96606562340858,
+      "min": 25.35121746599218,
+      "max": 69.1991620788504
+    }
+  }
+}

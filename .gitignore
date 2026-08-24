@@ -1,0 +1,6 @@
+.env
+*.log
+__pycache__/
+*.py[cod]
+.qdrant_storage/
+customer_support_chat/data/policy_rerank_cache.jsonl

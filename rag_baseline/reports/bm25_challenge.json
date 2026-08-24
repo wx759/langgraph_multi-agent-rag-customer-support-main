@@ -1,0 +1,54 @@
+{
+  "name": "Bm25 Challenge",
+  "generated_at": "2026-08-23T03:21:37.348772+00:00",
+  "config": {
+    "method": "BM25Okapi",
+    "tokenizer": "jieba_search+exact_tokens+character_bigrams",
+    "chunks": 58,
+    "candidate_chunks": 40,
+    "max_documents": 10
+  },
+  "dataset": {
+    "file": "datasets/synthetic_travel/evaluation/retrieval_challenge.jsonl",
+    "examples": 60,
+    "answerable": 48,
+    "abstain": 12
+  },
+  "retrieval": {
+    "recall@1": 0.6875,
+    "hit@1": 0.8125,
+    "recall@2": 0.8229166666666666,
+    "hit@2": 0.8958333333333334,
+    "recall@3": 0.8645833333333334,
+    "hit@3": 0.9166666666666666,
+    "recall@5": 0.8958333333333334,
+    "hit@5": 0.9375,
+    "recall@10": 0.9270833333333334,
+    "hit@10": 0.9375,
+    "mrr": 0.8652777777777777,
+    "ndcg@10": 0.8625970026256439
+  },
+  "latency_ms": {
+    "mean": 0.24424854903675927,
+    "p50": 0.24139549350365996,
+    "p95": 0.34426874408381986,
+    "min": 0.12279099610168487,
+    "max": 0.5126249889144674
+  },
+  "top1_score": {
+    "answerable": {
+      "mean": 40.74938352807831,
+      "p50": 37.33616914774463,
+      "p95": 72.35103030939975,
+      "min": 17.012564105959147,
+      "max": 79.13200356322703
+    },
+    "negative": {
+      "mean": 32.26688653098257,
+      "p50": 34.73477221846824,
+      "p95": 46.4469888106298,
+      "min": 17.19945029866008,
+      "max": 48.610763541964786
+    }
+  }
+}

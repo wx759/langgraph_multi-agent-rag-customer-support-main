@@ -1,0 +1,58 @@
+{
+  "name": "Weighted Hybrid Challenge",
+  "generated_at": "2026-08-23T03:31:46.960548+00:00",
+  "config": {
+    "method": "Dense+BM25+WeightedRRF",
+    "collection": "synthetic_travel_policies_dense_v1",
+    "embedding_model": "qwen3.7-text-embedding",
+    "tokenizer": "jieba_search+exact_tokens+character_bigrams",
+    "rrf_k": 60,
+    "dense_weight": 0.7,
+    "bm25_weight": 0.3,
+    "candidate_chunks_per_channel": 40,
+    "max_documents": 10
+  },
+  "dataset": {
+    "file": "datasets/synthetic_travel/evaluation/retrieval_challenge.jsonl",
+    "examples": 60,
+    "answerable": 48,
+    "abstain": 12
+  },
+  "retrieval": {
+    "recall@1": 0.6875,
+    "hit@1": 0.8125,
+    "recall@2": 0.8958333333333334,
+    "hit@2": 0.9375,
+    "recall@3": 0.90625,
+    "hit@3": 0.9375,
+    "recall@5": 0.9583333333333334,
+    "hit@5": 0.9791666666666666,
+    "recall@10": 0.9791666666666666,
+    "hit@10": 0.9791666666666666,
+    "mrr": 0.8854166666666666,
+    "ndcg@10": 0.9031590265414852
+  },
+  "latency_ms": {
+    "mean": 400.91604160018807,
+    "p50": 367.05199949938105,
+    "p95": 470.4477982471868,
+    "min": 356.5874580090167,
+    "max": 1361.1273749993416
+  },
+  "top1_score": {
+    "answerable": {
+      "mean": 0.01635834283558082,
+      "p50": 0.016393442622950817,
+      "p95": 0.016393442622950817,
+      "min": 0.016129032258064516,
+      "max": 0.016393442622950817
+    },
+    "negative": {
+      "mean": 0.01637140842587696,
+      "p50": 0.016393442622950817,
+      "p95": 0.016393442622950817,
+      "min": 0.016208355367530406,
+      "max": 0.016393442622950817
+    }
+  }
+}
