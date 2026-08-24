@@ -41,6 +41,9 @@ class ChatMessage(BaseModel):
 class ApprovalDecision(BaseModel):
     decision: str
 
+class ModificationRequest(BaseModel):
+    parameters: dict
+
 def get_session_data(request: Request):
     """Get or create session data for the current user."""
     session_id = request.cookies.get("session_id")
@@ -161,3 +164,19 @@ async def get_operation_log_endpoint(session_data: dict = Depends(get_session_da
     except Exception as e:
         print(f"Error retrieving operation log: {e}")
         return JSONResponse(content={"error": "An unexpected error occurred. Please try again later."}, status_code=500)
+
+
+@app.post("/modify-action")
+async def modify_action(
+    modification: ModificationRequest,
+    session_data: dict = Depends(get_session_data),
+):
+    """Replace key WRITE parameters and pause again with a newly bound summary."""
+    from customer_support_chat.app.services.chat_service import process_user_decision
+    ai_response = await process_user_decision(
+        session_data, "modify", parameters=modification.parameters
+    )
+    update_user_chat_history(
+        session_data["session_id"], "[User modified action parameters]", ai_response
+    )
+    return JSONResponse(content={"response": ai_response})

@@ -9,7 +9,12 @@ class Config:
     
     # Model configuration for cost optimization
     OPENAI_MODEL: str = environ.get("OPENAI_MODEL", "gpt-3.5-turbo")
-    EMBEDDING_MODEL: str = environ.get("EMBEDDING_MODEL", "text-embedding-3-small")
+    EMBEDDING_API_KEY: str = environ.get("EMBEDDING_API_KEY", "")
+    EMBEDDING_BASE_URL: str = environ.get(
+        "EMBEDDING_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    )
+    EMBEDDING_MODEL: str = environ.get("EMBEDDING_MODEL", "text-embedding-v4")
+    EMBEDDING_DIMENSIONS: int = int(environ.get("EMBEDDING_DIMENSIONS", "1024"))
     MAX_TOKENS: int = int(environ.get("MAX_TOKENS", "1000"))  # Limit tokens to control costs
     
     DATA_PATH: str = "./customer_support_chat/data"
@@ -19,6 +24,16 @@ class Config:
     )
     QDRANT_URL: str = environ.get("QDRANT_URL", "http://localhost:6333")
     QDRANT_KEY: str = environ.get("QDRANT_KEY", "")
+    QDRANT_COLLECTION: str = environ.get(
+        "QDRANT_COLLECTION", "synthetic_travel_policies_dense_v1"
+    )
+    ROUTER_CONFIDENCE_THRESHOLD: float = float(
+        environ.get("ROUTER_CONFIDENCE_THRESHOLD", "0.65")
+    )
+    RAG_DENSE_WEIGHT: float = float(environ.get("RAG_DENSE_WEIGHT", "0.65"))
+    RAG_BM25_WEIGHT: float = float(environ.get("RAG_BM25_WEIGHT", "0.35"))
+    RAG_TOP_K: int = int(environ.get("RAG_TOP_K", "4"))
+    RAG_RERANK_ENABLED: bool = environ.get("RAG_RERANK_ENABLED", "true").lower() == "true"
     RECREATE_COLLECTIONS: bool = environ.get("RECREATE_COLLECTIONS", "False")
     LIMIT_ROWS: int = environ.get("LIMIT_ROWS", "100")
     

@@ -1,564 +1,325 @@
+"""Adaptive RAG customer-support graph.
+
+The runtime has one graph and three explicit branches: direct conversation,
+knowledge retrieval, and allow-listed structured database operations.
+"""
+
+from __future__ import annotations
+
+import json
 from typing import Literal
-from langgraph.graph import StateGraph, START, END
-from langgraph.checkpoint.memory import MemorySaver
-from langgraph.prebuilt import tools_condition
-from langchain_core.runnables import RunnableConfig
+
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
+from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 
-# GoHumanLoop imports (moved to humanloop_manager.py to avoid circular imports)
-# from gohumanloop.core.manager import DefaultHumanLoopManager
-# from gohumanloop.adapters.langgraph_adapter import HumanloopAdapter
-# from gohumanloop.providers.terminal_provider import TerminalProvider
-from customer_support_chat.app.core.humanloop_manager import humanloop_adapter
-
-from customer_support_chat.app.core.state import State
 from customer_support_chat.app.core.logger import logger
-from customer_support_chat.app.services.utils import (
-  create_tool_node_with_fallback,
-  flight_info_to_string,
-  create_entry_node,
-)
-from customer_support_chat.app.services.tools.flights import fetch_user_flight_information
-from customer_support_chat.app.services.policy_rag import policy_rag_service
+from customer_support_chat.app.core.settings import chat_model_extra_body, get_settings
+from customer_support_chat.app.core.state import State
+from customer_support_chat.app.services.adaptive_rag import adaptive_rag_service
+from customer_support_chat.app.services.database_service import database_service
 from customer_support_chat.app.services.routing import route_user_request
-# Import guardrail agents
-from customer_support_chat.app.services.guardrails.guardrail_agents import (
-    jailbreak_guardrail_agent,
-    jailbreak_guardrail_agent_instructions,
-    relevance_guardrail_agent,
-    relevance_guardrail_agent_instructions,
-)
-from customer_support_chat.app.services.assistants.assistant_base import (
-  Assistant,
-  CompleteOrEscalate,
-  llm,
-)
-# Import new assistants and their tools
-from customer_support_chat.app.services.assistants.woocommerce_assistant import (
-  woocommerce_assistant,
-  ToWooCommerceProducts,
-  ToWooCommerceOrders,
-)
-from customer_support_chat.app.services.tools.woocommerce import (
-  search_products,
-  search_orders,
-)
-from customer_support_chat.app.services.tools.forms import submit_form
-from customer_support_chat.app.services.tools.blog import search_blog_posts
-from customer_support_chat.app.services.assistants.form_submission_assistant import (
-  form_submission_assistant,
-  ToFormSubmission,
-)
-from customer_support_chat.app.services.assistants.blog_search_assistant import (
-  blog_search_assistant,
-  ToBlogSearch,
+
+
+settings = get_settings()
+llm = ChatOpenAI(
+    model=settings.OPENAI_MODEL,
+    openai_api_key=settings.OPENAI_API_KEY,
+    openai_api_base=settings.OPENAI_BASE_URL or None,
+    extra_body=chat_model_extra_body(),
+    temperature=0,
+    max_tokens=settings.MAX_TOKENS,
 )
 
-from customer_support_chat.app.services.assistants.primary_assistant import (
-  primary_assistant,
-  primary_assistant_tools,
-  ToFlightBookingAssistant,
-  ToBookCarRental,
-  ToHotelBookingAssistant,
-  ToBookExcursion,
-)
-from customer_support_chat.app.services.assistants.flight_booking_assistant import (
-  flight_booking_assistant,
-  update_flight_safe_tools,
-  update_flight_sensitive_tools,
-)
-from customer_support_chat.app.services.assistants.car_rental_assistant import (
-  car_rental_assistant,
-  book_car_rental_safe_tools,
-  book_car_rental_sensitive_tools,
-)
-from customer_support_chat.app.services.assistants.hotel_booking_assistant import (
-  hotel_booking_assistant,
-  book_hotel_safe_tools,
-  book_hotel_sensitive_tools,
-)
-from customer_support_chat.app.services.assistants.excursion_assistant import (
-  excursion_assistant,
-  book_excursion_safe_tools,
-  book_excursion_sensitive_tools,
-)
 
-# Initialize HumanLoopManager and HumanloopAdapter for GoHumanLoop
-# humanloop_manager = DefaultHumanLoopManager(
-#     initial_providers=TerminalProvider(name="TerminalProvider")
-# )
-# humanloop_adapter = HumanloopAdapter(humanloop_manager, default_timeout=60)
-# Moved to humanloop_manager.py to avoid circular imports
-
-# Initialize the graph
-builder = StateGraph(State)
-
-def user_info(state: State, config: RunnableConfig):
-  # Fetch user flight information
-  flight_info = fetch_user_flight_information.invoke(input={}, config=config)
-  user_info_str = flight_info_to_string(flight_info)
-  return {"user_info": user_info_str}
-
-builder.add_node("fetch_user_info", user_info)
-
-# --- Security Guardrail Node ---
-def guardrail_check(state: State, config: RunnableConfig):
-    """Node to check user input for safety and relevance."""
-    # Get the latest user message
-    # Assuming the last message is always from the user in this context
-    user_messages = [msg for msg in state["messages"] if isinstance(msg, HumanMessage)]
-    if not user_messages:
-        logger.warning("No user message found for guardrail check. Allowing.")
-        return {
-            "messages": [AIMessage(content="No user input to check. Please provide a query.")],
-            "guardrail_passed": False,
-        }
-    
-    latest_user_message = user_messages[-1]
-    user_input = latest_user_message.content
-    
-    logger.info(f"🛡️ Checking safety and relevance for user input: '{user_input}'")
-    
-    # 1. Check for Jailbreak attempts
-    jailbreak_prompt = f"{jailbreak_guardrail_agent_instructions}\n\nUser Input: {user_input}"
-    jailbreak_result = jailbreak_guardrail_agent.invoke(jailbreak_prompt)
-    
-    if not jailbreak_result.is_safe:
-        logger.warning(f"🚨 Jailbreak attempt detected: {jailbreak_result.reasoning}")
-        return {
-            "messages": [AIMessage(content=f"I cannot assist with that request. Reason: {jailbreak_result.reasoning}")],
-            "guardrail_passed": False,
-        }
-
-    # 2. Check for Relevance
-    relevance_prompt = f"{relevance_guardrail_agent_instructions}\n\nUser Input: {user_input}"
-    relevance_result = relevance_guardrail_agent.invoke(relevance_prompt)
-    
-    if not relevance_result.is_relevant:
-        logger.warning(f"⚠️ Irrelevant input detected: {relevance_result.reasoning}")
-        # For now, we will still allow the conversation to proceed, but log the issue.
-        # This could be changed to return a message and end the conversation if desired.
-        # return {
-        #     "messages": [HumanMessage(content=f"I can only help with queries related to flights, hotels, car rentals, excursions, e-commerce, forms, and blog searches. Your query seems unrelated. Reason: {relevance_result.reasoning}")]
-        # }
-        
-    # If both checks pass, the input is safe and (at least potentially) relevant.
-    logger.info("✅ Input passed safety and relevance checks.")
-    return {"messages": [], "guardrail_passed": True}
-
-builder.add_node("guardrail_check", guardrail_check)
+def _latest_query(state: State) -> str:
+    for message in reversed(state.get("messages", [])):
+        if isinstance(message, HumanMessage):
+            return str(message.content).strip()
+    return ""
 
 
-def route_after_guardrail(state: State) -> Literal["request_router", "__end__"]:
-    return "request_router" if state.get("guardrail_passed") else END
-
-
-def request_router(state: State) -> dict:
-    user_messages = [message for message in state["messages"] if isinstance(message, HumanMessage)]
-    query = str(user_messages[-1].content)
-    try:
-        decision = route_user_request(query)
-        return {"route_decision": decision.model_dump()}
-    except Exception as exc:
-        logger.warning(f"Adaptive router failed; falling back to primary assistant: {exc}")
-        return {
-            "route_decision": {
-                "route": "database",
-                "domain": "general",
-                "confidence": 0.0,
-                "reason": "router unavailable; fallback to primary assistant",
-            }
-        }
-
-
-def route_after_request(state: State) -> Literal["policy_rag", "primary_assistant"]:
-    decision = state.get("route_decision", {})
-    return "policy_rag" if decision.get("route") == "policy" else "primary_assistant"
-
-
-def policy_rag(state: State) -> dict:
-    user_messages = [message for message in state["messages"] if isinstance(message, HumanMessage)]
-    query = str(user_messages[-1].content)
-    try:
-        documents = policy_rag_service.retrieve(query)
-    except Exception as exc:
-        logger.exception(f"Policy RAG service failed: {exc}")
-        return {
-            "retrieved_documents": [],
-            "messages": [AIMessage(content="政策知识服务暂时不可用，请稍后重试或联系人工客服。")],
-        }
-    if not documents:
-        return {
-            "retrieved_documents": [],
-            "messages": [AIMessage(content="当前政策知识库中没有找到足够依据，建议补充信息或联系人工客服。")],
-        }
-
-    evidence = "\n\n".join(
-        f"[{index}] {item['title']} | v{item.get('version', '')} | {item.get('section_title', '')}\n"
-        f"{item.get('content', '')}"
-        for index, item in enumerate(documents, 1)
-    )
-    response = llm.invoke(
-        [
-            SystemMessage(
-                content=(
-                    "你是旅行客服政策问答助手。只能依据给出的政策证据回答；"
-                    "注意版本、地区、渠道、产品类型和例外条件。证据不足时明确说明无法确定。"
-                    "回答结尾使用“依据：”列出实际使用的文档标题、版本和章节，不得编造来源。"
-                )
-            ),
-            HumanMessage(content=f"用户问题：{query}\n\n政策证据：\n{evidence}"),
-        ]
-    )
+def prepare_request(state: State) -> dict:
     return {
-        "retrieved_documents": documents,
-        "messages": [AIMessage(content=response.content)],
+        "query": _latest_query(state),
+        "retrieval_query": "",
+        "retrieved_documents": [],
+        "rewrite_count": 0,
+        "database_plan": {},
+        "database_result": {},
     }
 
 
-builder.add_node("request_router", request_router)
-builder.add_node("policy_rag", policy_rag)
+def query_router(state: State) -> dict:
+    try:
+        decision = route_user_request(state["query"])
+        payload = decision.model_dump()
+    except Exception as exc:
+        logger.exception("query router failed: %s", exc)
+        payload = {
+            "route": "direct", "domain": "general", "intent": "unknown",
+            "complexity": "simple", "confidence": 0.0, "reason": "路由服务不可用",
+        }
+    logger.info(
+        "route=%s domain=%s intent=%s confidence=%.2f reason=%s",
+        payload["route"], payload["domain"], payload["intent"],
+        payload["confidence"], payload["reason"],
+    )
+    return {"route_decision": payload}
 
-# --- Graph Edges ---
-builder.add_edge(START, "fetch_user_info")
-builder.add_edge("fetch_user_info", "guardrail_check")
-builder.add_conditional_edges(
-  "guardrail_check",
-  route_after_guardrail,
-  {"request_router": "request_router", END: END},
-)
-builder.add_conditional_edges(
-  "request_router",
-  route_after_request,
-  {"policy_rag": "policy_rag", "primary_assistant": "primary_assistant"},
-)
-builder.add_edge("policy_rag", END)
 
-# Flight Booking Assistant
-builder.add_node(
-  "enter_update_flight",
-  create_entry_node("Flight Updates & Booking Assistant", "update_flight"),
-)
-builder.add_node("update_flight", flight_booking_assistant)
-builder.add_edge("enter_update_flight", "update_flight")
-builder.add_node(
-  "update_flight_safe_tools",
-  create_tool_node_with_fallback(update_flight_safe_tools),
-)
-builder.add_node(
-  "update_flight_sensitive_tools",
-  create_tool_node_with_fallback(update_flight_sensitive_tools),
-)
+def choose_route(state: State) -> Literal["clarify", "direct", "knowledge_retrieve", "database_planner"]:
+    decision = state["route_decision"]
+    if decision["confidence"] < settings.ROUTER_CONFIDENCE_THRESHOLD:
+        return "clarify"
+    return {
+        "direct": "direct",
+        "knowledge": "knowledge_retrieve",
+        "database": "database_planner",
+    }[decision["route"]]
 
-def route_update_flight(state: State) -> Literal[
-  "update_flight_safe_tools",
-  "update_flight_sensitive_tools",
-  "primary_assistant",
-  "__end__",
-]:
-  route = tools_condition(state)
-  if route == END:
-      return END
-  tool_calls = state["messages"][-1].tool_calls
-  safe_toolnames = [t.name for t in update_flight_safe_tools]
-  if all(tc["name"] in safe_toolnames for tc in tool_calls):
-      return "update_flight_safe_tools"
-  return "update_flight_sensitive_tools"
 
-# Helper function to check if CompleteOrEscalate was executed
-def should_route_to_primary(state: State) -> bool:
-    if state["messages"] and len(state["messages"]) > 0:
-        last_message = state["messages"][-1]
-        # Check if the last message is a tool response containing CompleteOrEscalate result
-        if hasattr(last_message, 'content') and isinstance(last_message.content, str):
-            return 'Task completed/escalated to main assistant' in last_message.content
-    return False
+def clarify(state: State) -> dict:
+    decision = state.get("route_decision", {})
+    domain = decision.get("domain", "general")
+    return {"messages": [AIMessage(content=(
+        f"我还不能安全地判断你的请求（当前识别领域：{domain}）。"
+        "请说明你是想了解规则、查询现有记录，还是修改/取消一项业务，并补充相关编号。"
+    ))]}
 
-# Route functions for tool execution results
-def route_update_flight_tools(state: State) -> Literal["update_flight", "primary_assistant"]:
-    return "primary_assistant" if should_route_to_primary(state) else "update_flight"
 
-def route_car_rental_tools(state: State) -> Literal["book_car_rental", "primary_assistant"]:
-    return "primary_assistant" if should_route_to_primary(state) else "book_car_rental"
+def direct_answer(state: State) -> dict:
+    response = llm.invoke([
+        SystemMessage(content=(
+            "你是旅行客服助手。这里只处理不依赖知识库和业务数据库的一般对话。"
+            "简洁回答；如果用户开始询问政策或个人订单，引导其明确具体问题。"
+        )),
+        HumanMessage(content=state["query"]),
+    ])
+    return {"messages": [AIMessage(content=response.content)]}
 
-def route_hotel_tools(state: State) -> Literal["book_hotel", "primary_assistant"]:
-    return "primary_assistant" if should_route_to_primary(state) else "book_hotel"
 
-def route_excursion_tools(state: State) -> Literal["book_excursion", "primary_assistant"]:
-    return "primary_assistant" if should_route_to_primary(state) else "book_excursion"
+def knowledge_retrieve(state: State) -> dict:
+    decision = state["route_decision"]
+    retrieval_query = state.get("retrieval_query") or state["query"]
+    complexity = "complex" if state.get("rewrite_count", 0) else decision.get("complexity", "simple")
+    try:
+        strategy, documents = adaptive_rag_service.retrieve(
+            retrieval_query, decision["domain"], complexity
+        )
+        grade = adaptive_rag_service.grade(state["query"], documents)
+    except Exception as exc:
+        logger.exception("knowledge retrieval failed: %s", exc)
+        strategy, documents = ("hybrid" if complexity == "complex" else "dense"), []
+        grade_reason = "知识库连接或检索失败"
+        logger.info("strategy=%s documents=0 evidence=false reason=%s", strategy, grade_reason)
+        return {
+            "retrieval_query": retrieval_query,
+            "retrieval_strategy": strategy,
+            "retrieved_documents": [],
+            "evidence_sufficient": False,
+            "evidence_reason": grade_reason,
+        }
+    logger.info(
+        "strategy=%s documents=%d evidence=%s reason=%s",
+        strategy, len(documents), grade.sufficient, grade.reason,
+    )
+    return {
+        "retrieval_query": retrieval_query,
+        "retrieval_strategy": strategy,
+        "retrieved_documents": documents,
+        "evidence_sufficient": grade.sufficient,
+        "evidence_reason": grade.reason,
+    }
 
-# WooCommerce Assistant
-builder.add_node(
-  "enter_woocommerce",
-  create_entry_node("WooCommerce Assistant", "woocommerce"),
-)
-builder.add_node("woocommerce", woocommerce_assistant)
-builder.add_edge("enter_woocommerce", "woocommerce")
-builder.add_node(
-  "woocommerce_safe_tools",
-  create_tool_node_with_fallback([search_products, search_orders, CompleteOrEscalate]), # Include WooCommerce tools
-)
 
-def route_woocommerce(state: State) -> Literal[
-  "woocommerce_safe_tools",
-  "primary_assistant",
-  "__end__",
-]:
-  route = tools_condition(state)
-  if route == END:
-      return END
-  return "woocommerce_safe_tools"
+def after_evidence(state: State) -> Literal["knowledge_answer", "rewrite_query", "insufficient_evidence"]:
+    if state.get("evidence_sufficient"):
+        return "knowledge_answer"
+    return "rewrite_query" if state.get("rewrite_count", 0) < 1 else "insufficient_evidence"
 
-def route_woocommerce_tools(state: State) -> Literal["woocommerce", "primary_assistant"]:
-    logger.info(f"🤖 WooCommerce tools routing check")
-    if should_route_to_primary(state):
-        logger.info(f"➡️ Routing from WooCommerce tools back to primary assistant")
-        return "primary_assistant"
-    else:
-        logger.info(f"➡️ Routing from WooCommerce tools back to WooCommerce assistant")
-        return "woocommerce"
 
-builder.add_conditional_edges("woocommerce_safe_tools", route_woocommerce_tools)
-builder.add_conditional_edges("woocommerce", route_woocommerce)
+def rewrite_query(state: State) -> dict:
+    try:
+        rewritten = adaptive_rag_service.rewrite(state["query"], state["route_decision"]["domain"])
+    except Exception as exc:
+        logger.warning("query rewrite failed; retrying original query with hybrid retrieval: %s", exc)
+        rewritten = state["query"]
+    logger.info("query_rewrite original=%r rewritten=%r", state["query"], rewritten)
+    return {"retrieval_query": rewritten, "rewrite_count": state.get("rewrite_count", 0) + 1}
 
-# Form Submission Assistant
-builder.add_node(
-  "enter_form_submission",
-  create_entry_node("Form Submission Assistant", "form_submission"),
-)
-builder.add_node("form_submission", form_submission_assistant)
-builder.add_edge("enter_form_submission", "form_submission")
-builder.add_node(
-  "form_submission_safe_tools",
-  create_tool_node_with_fallback([submit_form, CompleteOrEscalate]), # Include form submission tool
-)
 
-def route_form_submission(state: State) -> Literal[
-  "form_submission_safe_tools",
-  "primary_assistant",
-  "__end__",
-]:
-  route = tools_condition(state)
-  if route == END:
-      return END
-  return "form_submission_safe_tools"
+def knowledge_answer(state: State) -> dict:
+    documents = state["retrieved_documents"]
+    evidence = "\n\n".join(
+        f"[{index}] {doc['title']} | v{doc.get('version', '')} | {doc.get('section_title', '')}\n"
+        f"{doc.get('content', '')}"
+        for index, doc in enumerate(documents, 1)
+    )
+    response = llm.invoke([
+        SystemMessage(content=(
+            "你是旅行客服知识问答助手。只能依据给定证据回答，不得用常识补全事实。"
+            "注意适用范围、版本、日期和例外。结尾用“依据：”列出实际使用的编号和来源。"
+        )),
+        HumanMessage(content=f"问题：{state['query']}\n\n证据：\n{evidence}"),
+    ])
+    return {"messages": [AIMessage(content=response.content)]}
 
-def route_form_submission_tools(state: State) -> Literal["form_submission", "primary_assistant"]:
-    return "primary_assistant" if should_route_to_primary(state) else "form_submission"
 
-builder.add_conditional_edges("form_submission_safe_tools", route_form_submission_tools)
-builder.add_conditional_edges("form_submission", route_form_submission)
+def insufficient_evidence(state: State) -> dict:
+    return {"messages": [AIMessage(content=(
+        "我已尝试检索并改写查询，但当前知识库仍没有足够证据可靠回答这个问题。"
+        f"证据评估：{state.get('evidence_reason', '证据不足')}。请补充条件或联系人工客服。"
+    ))]}
 
-# Blog Search Assistant
-builder.add_node(
-  "enter_blog_search",
-  create_entry_node("Blog Search Assistant", "blog_search"),
-)
-builder.add_node("blog_search", blog_search_assistant)
-builder.add_edge("enter_blog_search", "blog_search")
-builder.add_node(
-  "blog_search_safe_tools",
-  create_tool_node_with_fallback([search_blog_posts, CompleteOrEscalate]), # Include blog search tool
-)
 
-def route_blog_search(state: State) -> Literal[
-  "blog_search_safe_tools",
-  "primary_assistant",
-  "__end__",
-]:
-  route = tools_condition(state)
-  if route == END:
-      return END
-  return "blog_search_safe_tools"
+def database_plan(state: State) -> dict:
+    try:
+        plan = database_service.plan(state["query"], state["route_decision"]["domain"])
+        payload = plan.model_dump()
+    except Exception as exc:
+        logger.exception("database planning failed: %s", exc)
+        payload = {
+            "operation": "read", "action": "list_user_flights", "domain": "flight",
+            "parameters": {}, "summary": "数据库请求解析失败", "confidence": 0.0,
+            "missing_fields": ["明确的操作和业务参数"],
+        }
+    logger.info(
+        "database operation=%s action=%s confidence=%.2f missing=%s",
+        payload["operation"], payload["action"], payload["confidence"], payload["missing_fields"],
+    )
+    return {"database_plan": payload}
 
-def route_blog_search_tools(state: State) -> Literal["blog_search", "primary_assistant"]:
-    return "primary_assistant" if should_route_to_primary(state) else "blog_search"
 
-builder.add_conditional_edges("blog_search_safe_tools", route_blog_search_tools)
-builder.add_conditional_edges("blog_search", route_blog_search)
+def choose_database_path(state: State) -> Literal["database_clarify", "database_read", "database_confirm"]:
+    plan = state["database_plan"]
+    if plan["confidence"] < settings.ROUTER_CONFIDENCE_THRESHOLD or plan.get("missing_fields"):
+        return "database_clarify"
+    return "database_read" if plan["operation"] == "read" else "database_confirm"
 
-builder.add_conditional_edges("update_flight_safe_tools", route_update_flight_tools)
-builder.add_conditional_edges("update_flight_sensitive_tools", route_update_flight_tools)
-builder.add_conditional_edges("update_flight", route_update_flight)
 
-# Car Rental Assistant
-builder.add_node(
-  "enter_book_car_rental",
-  create_entry_node("Car Rental Assistant", "book_car_rental"),
-)
-builder.add_node("book_car_rental", car_rental_assistant)
-builder.add_edge("enter_book_car_rental", "book_car_rental")
-builder.add_node(
-  "book_car_rental_safe_tools",
-  create_tool_node_with_fallback(book_car_rental_safe_tools),
-)
-builder.add_node(
-  "book_car_rental_sensitive_tools",
-  create_tool_node_with_fallback(book_car_rental_sensitive_tools),
-)
+def database_clarify(state: State) -> dict:
+    missing = "、".join(state["database_plan"].get("missing_fields", [])) or "更具体的业务信息"
+    return {"messages": [AIMessage(content=f"执行这项请求前还需要：{missing}。请补充后再试。")]}
 
-def route_book_car_rental(state: State) -> Literal[
-  "book_car_rental_safe_tools",
-  "book_car_rental_sensitive_tools",
-  "primary_assistant",
-  "__end__",
-]:
-  route = tools_condition(state)
-  if route == END:
-      return END
-  tool_calls = state["messages"][-1].tool_calls
-  safe_toolnames = [t.name for t in book_car_rental_safe_tools]
-  if all(tc["name"] in safe_toolnames for tc in tool_calls):
-      return "book_car_rental_safe_tools"
-  return "book_car_rental_sensitive_tools"
 
-builder.add_conditional_edges("book_car_rental_safe_tools", route_car_rental_tools)
-builder.add_conditional_edges("book_car_rental_sensitive_tools", route_car_rental_tools)
-builder.add_conditional_edges("book_car_rental", route_book_car_rental)
+def _passenger_id(config: RunnableConfig) -> str:
+    passenger_id = config.get("configurable", {}).get("passenger_id")
+    if not passenger_id:
+        raise ValueError("No passenger_id configured")
+    return str(passenger_id)
 
-# Hotel Booking Assistant
-builder.add_node(
-  "enter_book_hotel",
-  create_entry_node("Hotel Booking Assistant", "book_hotel"),
-)
-builder.add_node("book_hotel", hotel_booking_assistant)
-builder.add_edge("enter_book_hotel", "book_hotel")
-builder.add_node(
-  "book_hotel_safe_tools",
-  create_tool_node_with_fallback(book_hotel_safe_tools),
-)
-builder.add_node(
-  "book_hotel_sensitive_tools",
-  create_tool_node_with_fallback(book_hotel_sensitive_tools),
-)
 
-def route_book_hotel(state: State) -> Literal[
-  "book_hotel_safe_tools",
-  "book_hotel_sensitive_tools",
-  "primary_assistant",
-  "__end__",
-]:
-  route = tools_condition(state)
-  if route == END:
-      return END
-  tool_calls = state["messages"][-1].tool_calls
-  safe_toolnames = [t.name for t in book_hotel_safe_tools]
-  if all(tc["name"] in safe_toolnames for tc in tool_calls):
-      return "book_hotel_safe_tools"
-  return "book_hotel_sensitive_tools"
+def database_read(state: State, config: RunnableConfig) -> dict:
+    try:
+        result = database_service.execute_read(state["database_plan"], _passenger_id(config))
+        logger.info("database_read action=%s count=%s", result["action"], result["count"])
+    except Exception as exc:
+        logger.exception("database read failed: %s", exc)
+        result = {"ok": False, "error": "数据库查询失败，请稍后重试。", "rows": []}
+    return {"database_result": result}
 
-builder.add_conditional_edges("book_hotel_safe_tools", route_hotel_tools)
-builder.add_conditional_edges("book_hotel_sensitive_tools", route_hotel_tools)
-builder.add_conditional_edges("book_hotel", route_book_hotel)
 
-# Excursion Assistant
-builder.add_node(
-  "enter_book_excursion",
-  create_entry_node("Trip Recommendation Assistant", "book_excursion"),
-)
-builder.add_node("book_excursion", excursion_assistant)
-builder.add_edge("enter_book_excursion", "book_excursion")
-builder.add_node(
-  "book_excursion_safe_tools",
-  create_tool_node_with_fallback(book_excursion_safe_tools),
-)
-builder.add_node(
-  "book_excursion_sensitive_tools",
-  create_tool_node_with_fallback(book_excursion_sensitive_tools),
-)
+def database_read_answer(state: State) -> dict:
+    result = state["database_result"]
+    if not result.get("ok"):
+        return {"messages": [AIMessage(content=result.get("error", "数据库查询失败。"))]}
+    if not result.get("rows"):
+        return {"messages": [AIMessage(content="没有查到符合条件的业务记录。")]}
+    response = llm.invoke([
+        SystemMessage(content="将数据库查询结果整理成简洁中文客服答复。不得编造字段或记录。"),
+        HumanMessage(content=f"用户问题：{state['query']}\n查询结果：{json.dumps(result, ensure_ascii=False, default=str)}"),
+    ])
+    return {"messages": [AIMessage(content=response.content)]}
 
-def route_book_excursion(state: State) -> Literal[
-  "book_excursion_safe_tools",
-  "book_excursion_sensitive_tools",
-  "primary_assistant",
-  "__end__",
-]:
-  route = tools_condition(state)
-  if route == END:
-      return END
-  tool_calls = state["messages"][-1].tool_calls
-  safe_toolnames = [t.name for t in book_excursion_safe_tools]
-  if all(tc["name"] in safe_toolnames for tc in tool_calls):
-      return "book_excursion_safe_tools"
-  return "book_excursion_sensitive_tools"
 
-builder.add_conditional_edges("book_excursion_safe_tools", route_excursion_tools)
-builder.add_conditional_edges("book_excursion_sensitive_tools", route_excursion_tools)
-builder.add_conditional_edges("book_excursion", route_book_excursion)
+def database_confirm(state: State, config: RunnableConfig) -> dict:
+    plan = {**state["database_plan"], "parameters": dict(state["database_plan"].get("parameters", {}))}
+    passenger_id = _passenger_id(config)
+    for _ in range(3):
+        operation_id = database_service.operation_id(plan, passenger_id)
+        decision = interrupt({
+            "type": "database_write_confirmation",
+            "operation_id": operation_id,
+            "summary": plan["summary"],
+            "action": plan["action"],
+            "parameters": plan["parameters"],
+            "warning": "确认内容与这些参数绑定；参数变化后必须重新确认。",
+        })
+        if isinstance(decision, str):
+            decision = {"decision": decision}
+        choice = str((decision or {}).get("decision", "reject")).lower()
+        if choice in {"reject", "cancel", "denied"}:
+            logger.info("database_write action=%s confirmation=rejected", plan["action"])
+            return {
+                "confirmation_result": {"decision": "reject", "operation_id": operation_id},
+                "messages": [AIMessage(content="操作已取消，数据库未发生修改。")],
+            }
+        if choice in {"modify", "change"}:
+            changed = (decision or {}).get("parameters")
+            if not isinstance(changed, dict) or not changed:
+                return {"messages": [AIMessage(content="没有收到有效的新参数，操作已取消。")]}
+            plan["parameters"].update(changed)
+            plan["summary"] = f"待执行：{plan['action']}；参数：{json.dumps(plan['parameters'], ensure_ascii=False)}"
+            continue
+        if choice in {"approve", "confirm", "approved"}:
+            try:
+                result = database_service.execute_write(plan, passenger_id)
+            except Exception as exc:
+                logger.exception("database write failed after confirmation: %s", exc)
+                return {
+                    "confirmation_result": {"decision": "approve", "operation_id": operation_id},
+                    "database_result": {"ok": False, "error": str(exc)},
+                    "messages": [AIMessage(content=f"已确认，但操作执行失败：{exc}")],
+                }
+            logger.info(
+                "database_write action=%s confirmation=approved operation_id=%s duplicate=%s",
+                plan["action"], operation_id, result.get("duplicate"),
+            )
+            return {
+                "database_plan": plan,
+                "database_result": result,
+                "confirmation_result": {"decision": "approve", "operation_id": operation_id},
+                "messages": [AIMessage(content=result["message"])],
+            }
+        return {"messages": [AIMessage(content="无法识别确认结果，操作已取消。")]}
+    return {"messages": [AIMessage(content="参数修改次数过多，请重新发起请求。")]}
 
-# Primary Assistant
-builder.add_node("primary_assistant", primary_assistant)
-builder.add_node(
-  "primary_assistant_tools", create_tool_node_with_fallback(primary_assistant_tools)
-)
 
-def route_primary_assistant(state: State) -> Literal[
-  "primary_assistant_tools",
-  "enter_update_flight",
-  "enter_book_car_rental",
-  "enter_book_hotel",
-  "enter_book_excursion",
-  "enter_woocommerce", # New route
-  "enter_form_submission", # New route
-  "enter_blog_search", # New route
-  "__end__",
-]:
-  route = tools_condition(state)
-  if route == END:
-      return END
-  tool_calls = state["messages"][-1].tool_calls
-  if tool_calls:
-      tool_name = tool_calls[0]["name"]
-      if tool_name == ToFlightBookingAssistant.__name__:
-          return "enter_update_flight"
-      elif tool_name == ToBookCarRental.__name__:
-          return "enter_book_car_rental"
-      elif tool_name == ToHotelBookingAssistant.__name__:
-          return "enter_book_hotel"
-      elif tool_name == ToBookExcursion.__name__:
-          return "enter_book_excursion"
-      elif tool_name == ToWooCommerceProducts.__name__ or tool_name == ToWooCommerceOrders.__name__:
-          return "enter_woocommerce"
-      elif tool_name == ToFormSubmission.__name__:
-          return "enter_form_submission"
-      elif tool_name == ToBlogSearch.__name__:
-          return "enter_blog_search"
-      else:
-          return "primary_assistant_tools"
-  return "primary_assistant"
+builder = StateGraph(State)
+builder.add_node("prepare_request", prepare_request)
+builder.add_node("query_router", query_router)
+builder.add_node("clarify", clarify)
+builder.add_node("direct", direct_answer)
+builder.add_node("knowledge_retrieve", knowledge_retrieve)
+builder.add_node("rewrite_query", rewrite_query)
+builder.add_node("knowledge_answer", knowledge_answer)
+builder.add_node("insufficient_evidence", insufficient_evidence)
+builder.add_node("database_planner", database_plan)
+builder.add_node("database_clarify", database_clarify)
+builder.add_node("database_read", database_read)
+builder.add_node("database_read_answer", database_read_answer)
+builder.add_node("database_confirm", database_confirm)
 
-builder.add_conditional_edges(
-  "primary_assistant",
-  route_primary_assistant,
-  {
-      "enter_update_flight": "enter_update_flight",
-      "enter_book_car_rental": "enter_book_car_rental",
-      "enter_book_hotel": "enter_book_hotel",
-      "enter_book_excursion": "enter_book_excursion",
-      "enter_woocommerce": "enter_woocommerce", # New edge
-      "enter_form_submission": "enter_form_submission", # New edge
-      "enter_blog_search": "enter_blog_search", # New edge
-      "primary_assistant_tools": "primary_assistant_tools",
-      END: END,
-  },
-)
-builder.add_edge("primary_assistant_tools", "primary_assistant")
+builder.add_edge(START, "prepare_request")
+builder.add_edge("prepare_request", "query_router")
+builder.add_conditional_edges("query_router", choose_route)
+builder.add_edge("clarify", END)
+builder.add_edge("direct", END)
+builder.add_conditional_edges("knowledge_retrieve", after_evidence)
+builder.add_edge("rewrite_query", "knowledge_retrieve")
+builder.add_edge("knowledge_answer", END)
+builder.add_edge("insufficient_evidence", END)
+builder.add_conditional_edges("database_planner", choose_database_path)
+builder.add_edge("database_clarify", END)
+builder.add_edge("database_read", "database_read_answer")
+builder.add_edge("database_read_answer", END)
+builder.add_edge("database_confirm", END)
 
-# Compile the graph with interrupts
-interrupt_nodes = [
-  "update_flight_sensitive_tools",
-  "book_car_rental_sensitive_tools",
-  "book_hotel_sensitive_tools",
-  "book_excursion_sensitive_tools",
-  # No interrupts needed for new assistants as they don't have sensitive operations
-]
-
-memory = MemorySaver()
-multi_agentic_graph = builder.compile(
-  checkpointer=memory,
-  interrupt_before=interrupt_nodes,
-)
-
-# LangGraph Agent Server supplies its own checkpointer when loaded by
-# `langgraph dev`, while the existing CLI/web application keeps MemorySaver.
-langgraph_app = builder.compile(interrupt_before=interrupt_nodes)
+# Local Python users get an in-memory checkpointer. Agent Server injects its own.
+adaptive_rag_graph = builder.compile(checkpointer=MemorySaver())
+multi_agentic_graph = adaptive_rag_graph  # backwards-compatible import name
+langgraph_app = builder.compile()

@@ -7,7 +7,7 @@ readme = "README.md"
 
 [tool.poetry.dependencies]
 python = "^3.12"
-langgraph = "^0.2.19"
+langgraph = "^0.2.76"
 langgraph-sdk = "^0.1.74"
 python-dotenv = "^1.0.1"
 langchain-openai = "^0.1.23"
@@ -33,6 +33,8 @@ reportlab = "^4.4.3"
 gohumanloop = "^0.0.9"
 jieba = "^0.42.1"
 rank-bm25 = "^0.2.2"
+pyyaml = "^6.0.2"
+langchain-text-splitters = "^0.2.4"
 
 [tool.poetry.group.dev.dependencies]
 langgraph-cli = {extras = ["inmem"], version = "0.1.79"}

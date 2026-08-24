@@ -70,6 +70,18 @@ def _pending_tool_calls(values: Any) -> list[dict[str, Any]]:
     return []
 
 
+def _pending_interrupt(state: Any) -> dict[str, Any] | None:
+    """Extract the explicit interrupt payload returned by the new WRITE branch."""
+    tasks = state.get("tasks", []) if isinstance(state, dict) else getattr(state, "tasks", [])
+    for task in tasks or []:
+        interrupts = task.get("interrupts", []) if isinstance(task, dict) else getattr(task, "interrupts", [])
+        for item in interrupts or []:
+            value = item.get("value") if isinstance(item, dict) else getattr(item, "value", None)
+            if isinstance(value, dict):
+                return value
+    return None
+
+
 async def process_user_message(session_data: Dict[str, Any], user_message: str) -> str:
     """Submit a message to the Agent Server thread used by Studio."""
     thread_id = session_data["session_id"]
@@ -87,12 +99,14 @@ async def process_user_message(session_data: Dict[str, Any], user_message: str) 
         state_values = _state_values(state) or values
         response = _latest_ai_text(state_values)
         if _has_next(state):
+            interrupt_value = _pending_interrupt(state)
             tool_calls = _pending_tool_calls(state_values)
-            set_pending_action(thread_id, {"tool_calls": tool_calls})
+            pending = interrupt_value or {"tool_calls": tool_calls}
+            set_pending_action(thread_id, pending)
             add_operation_log(thread_id, {
                 "type": "system_message", "title": "HITL Interrupt",
                 "content": "Sensitive action requires user approval",
-                "details": {"tool_calls": tool_calls},
+                "details": pending,
             })
             notice = "[敏感操作需要确认，请在页面中批准或拒绝。]"
             return f"{response}\n\n{notice}" if response else notice
@@ -108,7 +122,9 @@ async def process_user_message(session_data: Dict[str, Any], user_message: str) 
         return "无法连接或调用 LangGraph 服务，请确认 2024 端口的服务已启动。"
 
 
-async def process_user_decision(session_data: Dict[str, Any], decision: str) -> str:
+async def process_user_decision(
+    session_data: Dict[str, Any], decision: str, parameters: dict[str, Any] | None = None
+) -> str:
     """Approve or reject the graph paused before sensitive tool execution."""
     thread_id = session_data["session_id"]
     pending = get_pending_action(thread_id)
@@ -116,21 +132,19 @@ async def process_user_decision(session_data: Dict[str, Any], decision: str) -> 
         return "当前没有等待确认的操作。"
     client = get_client(url=LANGGRAPH_API_URL)
     try:
-        if decision.lower() == "approve":
-            values = await client.runs.wait(thread_id, LANGGRAPH_GRAPH_ID, input=None)
-        else:
-            tool_messages = [{
-                "type": "tool", "tool_call_id": call["id"],
-                "content": "API call denied by the user. Continue without executing it.",
-            } for call in pending.get("tool_calls", [])]
-            # A new input abandons the pending sensitive-tool branch and lets the
-            # assistant continue from explicit ToolMessages documenting denial.
-            values = await client.runs.wait(
-                thread_id, LANGGRAPH_GRAPH_ID,
-                input={"messages": tool_messages},
-            )
+        resume = {"decision": decision.lower()}
+        if parameters:
+            resume["parameters"] = parameters
+        values = await client.runs.wait(
+            thread_id, LANGGRAPH_GRAPH_ID, command={"resume": resume},
+        )
         state = await client.threads.get_state(thread_id)
         response = _latest_ai_text(_state_values(state) or values)
+        if _has_next(state):
+            next_pending = _pending_interrupt(state)
+            if next_pending:
+                set_pending_action(thread_id, next_pending)
+            return "参数已更新，请核对新的操作摘要并再次确认。"
         clear_pending_action(thread_id)
         clear_user_decision(thread_id)
         add_operation_log(thread_id, {

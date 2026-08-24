@@ -1,4 +1,10 @@
 .env
+.venv/
+.uv-cache/
+.uv-tools/
+.uv-bin/
+.poetry-cache/
+.virtualenv-cache/
 *.log
 __pycache__/
 *.py[cod]

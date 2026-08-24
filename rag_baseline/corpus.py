@@ -14,6 +14,11 @@ class PolicyDocument:
     title: str
     category: str
     version: str
+    document_type: str
+    status: str
+    effective_date: str
+    expiry_date: str | None
+    source: str
     source_path: str
     body: str
 
@@ -24,6 +29,11 @@ class PolicyChunk:
     title: str
     category: str
     version: str
+    document_type: str
+    status: str
+    effective_date: str
+    expiry_date: str | None
+    source: str
     source_path: str
     section_title: str
     chunk_index: int
@@ -52,6 +62,15 @@ def load_documents(documents_dir: Path = DOCUMENTS_DIR) -> list[PolicyDocument]:
                 title=str(metadata["title"]),
                 category=str(metadata["category"]),
                 version=str(metadata["version"]),
+                document_type=str(metadata.get("document_type", "policy")),
+                status=str(metadata.get("status", "active")),
+                effective_date=str(metadata.get("effective_date", "")),
+                expiry_date=(
+                    str(metadata.get("expiry_date") or metadata.get("expired_date"))
+                    if metadata.get("expiry_date") or metadata.get("expired_date")
+                    else None
+                ),
+                source=str(metadata.get("source", path.name)),
                 source_path=str(path.relative_to(documents_dir.parent.parent.parent)),
                 body=body,
             )
@@ -100,6 +119,11 @@ def chunk_documents(
                         title=document.title,
                         category=document.category,
                         version=document.version,
+                        document_type=document.document_type,
+                        status=document.status,
+                        effective_date=document.effective_date,
+                        expiry_date=document.expiry_date,
+                        source=document.source,
                         source_path=document.source_path,
                         section_title=section_title,
                         chunk_index=chunk_index,

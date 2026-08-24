@@ -8,8 +8,10 @@ from customer_support_chat.app.core.settings import chat_model_extra_body, get_s
 
 
 class RouteDecision(BaseModel):
-    route: Literal["chat", "policy", "database", "action"]
+    route: Literal["direct", "knowledge", "database"]
     domain: Literal["flight", "hotel", "car", "excursion", "general"]
+    intent: str
+    complexity: Literal["simple", "complex"] = "simple"
     confidence: float = Field(ge=0.0, le=1.0)
     reason: str
 
@@ -55,15 +57,17 @@ def _domain(query: str) -> str:
 def _deterministic_route(query: str) -> RouteDecision | None:
     if any(re.search(pattern, query, re.IGNORECASE) for pattern in _CHAT_PATTERNS):
         return RouteDecision(
-            route="chat",
+            route="direct",
             domain="general",
+            intent="general_conversation",
             confidence=0.99,
             reason="匹配到问候、身份介绍或一般对话",
         )
     if any(re.search(pattern, query) for pattern in _ACTION_PATTERNS):
         return RouteDecision(
-            route="action",
+            route="database",
             domain=_domain(query),
+            intent="write",
             confidence=0.99,
             reason="匹配到明确的订单变更或执行请求",
         )
@@ -71,13 +75,20 @@ def _deterministic_route(query: str) -> RouteDecision | None:
         return RouteDecision(
             route="database",
             domain=_domain(query),
+            intent="read",
             confidence=0.95,
             reason="匹配到具体订单或业务记录查询",
         )
     if any(re.search(pattern, query) for pattern in _POLICY_PATTERNS):
         return RouteDecision(
-            route="policy",
+            route="knowledge",
             domain=_domain(query),
+            intent="policy_question",
+            complexity=(
+                "complex"
+                if len(query) >= 35 or len(re.findall(r"(?:并且|同时|以及|如果|但是|分别|和)", query)) >= 2
+                else "simple"
+            ),
             confidence=0.93,
             reason="匹配到政策、费用、资格或适用条件问法",
         )
@@ -103,13 +114,14 @@ def route_user_request(query: str) -> RouteDecision:
 
     prompt = f"""你是旅行客服系统的请求路由器，只负责分类，不回答问题。
 
-将请求分成四类：
-- chat：问候、致谢、告别、询问助手身份或服务能力等一般对话。
-- policy：询问规则、费用、资格、限制、是否允许、适用条件等非结构化知识。
-- database：查询具体航班、订单、酒店、车辆或活动记录，但不要求修改。
-- action：要求实际预订、取消、退款、改签、修改或提交数据。
+将请求分成三类：
+- direct：问候、致谢、告别、身份或能力等无需外部数据的一般对话。
+- knowledge：规则、费用、资格、限制、适用条件等非结构化知识。
+- database：具体业务记录的查询或实际预订、取消、退款、改签、修改。
 
-注意："你是谁"属于 chat；"改签规则是什么"属于 policy；"帮我改签"才属于 action。
+intent 用简短英文描述；数据库请求的 intent 必须以 read 或 write 开头。
+complexity 判断知识问题是否包含多个条件、编号、数字或需要综合多份政策。
+注意："你是谁"属于 direct；"改签规则是什么"属于 knowledge；"帮我改签"属于 database。
 domain 选择 flight、hotel、car、excursion 或 general。
 
 用户请求：{query}"""

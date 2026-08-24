@@ -19,7 +19,6 @@ def qdrant_client() -> QdrantClient:
     kwargs = {
         "url": settings.QDRANT_URL,
         "timeout": 60,
-        "check_compatibility": False,
     }
     if settings.QDRANT_KEY:
         kwargs["api_key"] = settings.QDRANT_KEY
