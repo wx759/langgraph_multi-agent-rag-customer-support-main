@@ -51,9 +51,10 @@ class LLMReranker:
             "model": self.model_name,
             "question": question,
             "candidates": [
-                [item["document_id"], item.get("chunk_index")] for item in documents
+                [item["document_id"], item.get("version"), item.get("chunk_index")]
+                for item in documents
             ],
-            "prompt_version": 1,
+            "prompt_version": 2,
         }
         return hashlib.sha256(
             json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
@@ -90,7 +91,7 @@ class LLMReranker:
             if label in valid_labels and label not in ranked_labels:
                 ranked_labels.append(label)
         ranked_labels.extend(label for label in labels if label not in ranked_labels)
-        ranked_ids = [labels[label]["document_id"] for label in ranked_labels]
+        ranked_ids = [self._candidate_id(labels[label]) for label in ranked_labels]
 
         self.cache_file.parent.mkdir(parents=True, exist_ok=True)
         with self.cache_file.open("a", encoding="utf-8") as handle:
@@ -104,15 +105,23 @@ class LLMReranker:
         return self._ordered_documents(documents, ranked_ids)
 
     @staticmethod
-    def _ordered_documents(documents: list[dict], ranked_ids: list[str]) -> list[dict]:
-        by_id = {item["document_id"]: item for item in documents}
-        ordered_ids = [doc_id for doc_id in ranked_ids if doc_id in by_id]
-        ordered_ids.extend(doc_id for doc_id in by_id if doc_id not in ordered_ids)
+    def _candidate_id(item: dict) -> str:
+        return json.dumps(
+            [item["document_id"], item.get("version", ""), item.get("chunk_index")],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+
+    @classmethod
+    def _ordered_documents(cls, documents: list[dict], ranked_ids: list[str]) -> list[dict]:
+        by_id = {cls._candidate_id(item): item for item in documents}
+        ordered_ids = [candidate_id for candidate_id in ranked_ids if candidate_id in by_id]
+        ordered_ids.extend(candidate_id for candidate_id in by_id if candidate_id not in ordered_ids)
         return [
             {
-                **by_id[doc_id],
-                "score": by_id[doc_id]["score"],
+                **by_id[candidate_id],
+                "score": by_id[candidate_id]["score"],
                 "rerank_score": 1.0 / rank,
             }
-            for rank, doc_id in enumerate(ordered_ids, 1)
+            for rank, candidate_id in enumerate(ordered_ids, 1)
         ]

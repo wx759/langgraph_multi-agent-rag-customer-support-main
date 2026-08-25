@@ -113,7 +113,7 @@ def markdown_report(report: dict) -> str:
             f"- Answerable mean: {scores['answerable']['mean']:.4f}",
             f"- Negative mean: {scores['negative']['mean']:.4f}",
             "",
-            "> Scores from Dense, BM25 and RRF use different scales and must not be compared directly.",
+            "> Dense scores are model-specific; calibrate thresholds on a separate development set.",
             "",
         ]
     )

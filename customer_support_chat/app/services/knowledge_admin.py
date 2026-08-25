@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 import uuid
 from dataclasses import replace
@@ -11,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+import yaml
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 from qdrant_client.models import (
@@ -18,6 +20,8 @@ from qdrant_client.models import (
     FieldCondition,
     Filter,
     MatchValue,
+    PayloadSchemaType,
+    PointIdsList,
     PointStruct,
     VectorParams,
 )
@@ -62,6 +66,29 @@ class KnowledgeAdminService:
         ).with_structured_output(KnowledgeChangePlan)
 
     def plan(self, query: str) -> dict[str, Any]:
+        publish_match = re.fullmatch(
+            r"\s*(?:/admin\s+)?发布知识库文档\s+([^\s]+\.md)\s*", query
+        )
+        if publish_match:
+            return self.prepare({
+                "action": "publish",
+                "source_path": publish_match.group(1),
+                "parameters": {},
+                "confidence": 1.0,
+            })
+        action_match = re.fullmatch(
+            r"\s*(下线|删除)知识库文档\s+([a-z0-9][a-z0-9-]{2,79})"
+            r"(?:\s+的\s+([A-Za-z0-9][A-Za-z0-9._-]{0,29})\s*版本)?\s*",
+            query,
+        )
+        if action_match:
+            return self.prepare({
+                "action": "archive" if action_match.group(1) == "下线" else "delete",
+                "document_id": action_match.group(2),
+                "version": action_match.group(3),
+                "parameters": {},
+                "confidence": 1.0,
+            })
         plan = self.planner.invoke(
             "你是知识库变更规划器，只生成结构化计划，不执行操作。\n"
             "允许的 action：publish（从本地 Markdown 发布或更新）、archive（下线）、delete（永久删除）。\n"
@@ -71,6 +98,72 @@ class KnowledgeAdminService:
             f"管理员请求：{query}"
         ).model_dump()
         return self.prepare(plan)
+
+    def save_policy_document(self, fields: dict[str, Any]) -> Path:
+        """Validate and persist a policy authored in the admin workbench."""
+        document_id = str(fields.get("document_id", "")).strip()
+        version = str(fields.get("version", "")).strip()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,79}", document_id):
+            raise ValueError("document_id 只能包含小写字母、数字和连字符，长度为 3-80")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,29}", version):
+            raise ValueError("版本号只能包含字母、数字、点、下划线和连字符")
+
+        metadata = {
+            "document_id": document_id,
+            "title": str(fields.get("title", "")).strip(),
+            "category": str(fields.get("category", "")).strip(),
+            "version": version,
+            "document_type": "policy",
+            "status": "active",
+            "effective_date": str(fields.get("effective_date", "")).strip(),
+            "source": str(fields.get("source", "internal-policy-center")).strip(),
+        }
+        expiry_date = str(fields.get("expiry_date") or "").strip()
+        if expiry_date:
+            metadata["expiry_date"] = expiry_date
+        for key in ("title", "category", "effective_date", "source"):
+            if not metadata[key]:
+                raise ValueError(f"{key} 不能为空")
+
+        body = str(fields.get("body", "")).strip()
+        if not body:
+            raise ValueError("政策正文不能为空")
+        filename = f"{document_id}-{version}.md"
+        target = (DOCUMENTS_DIR / filename).resolve()
+        if DOCUMENTS_DIR.resolve() not in target.parents:
+            raise ValueError("生成的政策路径不安全")
+
+        content = "---\n" + yaml.safe_dump(
+            metadata, allow_unicode=True, sort_keys=False
+        ) + "---\n\n" + body + "\n"
+        if target.exists():
+            if target.read_text(encoding="utf-8") == content:
+                return target
+            raise ValueError("相同文档 ID 和版本的本地政策已存在，请提高版本号")
+        target.write_text(content, encoding="utf-8")
+        # Parse the result through the indexing contract before returning it.
+        load_document(target, DOCUMENTS_DIR)
+        return target
+
+    @staticmethod
+    def list_local_policies() -> list[dict[str, Any]]:
+        policies = []
+        for path in sorted(DOCUMENTS_DIR.glob("*.md")):
+            try:
+                document = load_document(path, DOCUMENTS_DIR)
+            except ValueError:
+                continue
+            policies.append({
+                "document_id": document.document_id,
+                "title": document.title,
+                "category": document.category,
+                "version": document.version,
+                "status": document.status,
+                "effective_date": document.effective_date,
+                "source": document.source,
+                "filename": path.name,
+            })
+        return policies
 
     @staticmethod
     def _source_path(raw_path: str) -> Path:
@@ -141,11 +234,9 @@ class KnowledgeAdminService:
         if prepared.get("document_id") and not prepared["missing_fields"]:
             try:
                 if self.qdrant.collection_exists(self.settings.QDRANT_COLLECTION):
-                    affected = self.qdrant.count(
-                        collection_name=self.settings.QDRANT_COLLECTION,
-                        count_filter=self._document_filter(prepared["document_id"], prepared.get("version")),
-                        exact=True,
-                    ).count
+                    affected = self._count_document_points(
+                        prepared["document_id"], prepared.get("version")
+                    )
                 else:
                     affected = 0
             except Exception as exc:
@@ -207,6 +298,42 @@ class KnowledgeAdminService:
             must.append(FieldCondition(key="version", match=MatchValue(value=version)))
         return Filter(must=must)
 
+    def _matching_point_ids(
+        self, document_id: str, version: str | None = None
+    ) -> list[str | int]:
+        """Find document points without requiring Qdrant payload indexes."""
+        point_ids: list[str | int] = []
+        offset = None
+        while True:
+            records, offset = self.qdrant.scroll(
+                collection_name=self.settings.QDRANT_COLLECTION,
+                limit=256,
+                offset=offset,
+                with_payload=["document_id", "version"],
+                with_vectors=False,
+            )
+            for record in records:
+                payload = record.payload or {}
+                if payload.get("document_id") != document_id:
+                    continue
+                if version and str(payload.get("version")) != str(version):
+                    continue
+                point_ids.append(record.id)
+            if offset is None:
+                return point_ids
+
+    def _count_document_points(self, document_id: str, version: str | None = None) -> int:
+        try:
+            return self.qdrant.count(
+                collection_name=self.settings.QDRANT_COLLECTION,
+                count_filter=self._document_filter(document_id, version),
+                exact=True,
+            ).count
+        except Exception as exc:
+            if "Index required" not in str(exc):
+                raise
+            return len(self._matching_point_ids(document_id, version))
+
     def _already_completed(self, operation_id: str) -> bool:
         if not self.audit_path.exists():
             return False
@@ -258,11 +385,22 @@ class KnowledgeAdminService:
                     collection_name=collection,
                     vectors_config=VectorParams(size=self.settings.EMBEDDING_DIMENSIONS, distance=Distance.COSINE),
                 )
-            self.qdrant.delete(
-                collection_name=collection,
-                points_selector=self._document_filter(document.document_id, document.version),
-                wait=True,
-            )
+                for field_name in (
+                    "document_id", "version", "status", "category", "domain", "document_type"
+                ):
+                    self.qdrant.create_payload_index(
+                        collection_name=collection,
+                        field_name=field_name,
+                        field_schema=PayloadSchemaType.KEYWORD,
+                        wait=True,
+                    )
+            existing_ids = self._matching_point_ids(document.document_id, document.version)
+            if existing_ids:
+                self.qdrant.delete(
+                    collection_name=collection,
+                    points_selector=PointIdsList(points=existing_ids),
+                    wait=True,
+                )
             vectors = self.embedder.embed_documents([chunk.embedding_text for chunk in chunks])
             points = []
             for chunk, vector in zip(chunks, vectors):
@@ -282,7 +420,8 @@ class KnowledgeAdminService:
             self.qdrant.upsert(collection_name=collection, points=points, wait=True)
             return {"document_id": document.document_id, "version": document.version, "chunks": len(points)}
 
-        selector = self._document_filter(plan["document_id"], plan.get("version"))
+        point_ids = self._matching_point_ids(plan["document_id"], plan.get("version"))
+        selector = PointIdsList(points=point_ids)
         if plan["action"] == "archive":
             self.qdrant.set_payload(
                 collection_name=collection,

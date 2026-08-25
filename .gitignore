@@ -3,6 +3,7 @@
 .uv-cache/
 .uv-tools/
 .uv-bin/
+.run/
 .poetry-cache/
 .virtualenv-cache/
 *.log

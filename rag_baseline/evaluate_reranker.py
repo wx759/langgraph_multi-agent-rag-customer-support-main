@@ -11,7 +11,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input-predictions", type=Path, required=True)
     parser.add_argument("--report-dir", type=Path, default=DEFAULT_REPORT_DIR)
-    parser.add_argument("--report-name", default="weighted_hybrid_reranked")
+    parser.add_argument("--report-name", default="dense_reranked")
     parser.add_argument("--reranker-model")
     parser.add_argument(
         "--cache-file",
@@ -24,9 +24,7 @@ def main() -> None:
         json.loads(line)
         for line in args.input_predictions.read_text(encoding="utf-8").splitlines()
     ]
-    candidate_method = (
-        "Dense" if args.input_predictions.name.startswith("dense_") else "WeightedHybrid"
-    )
+    candidate_method = "Dense"
     candidates_by_id = {item["id"]: item["ranked_documents"] for item in source}
     reranker = LLMReranker(args.cache_file, args.reranker_model)
     report, predictions = evaluate_retriever(

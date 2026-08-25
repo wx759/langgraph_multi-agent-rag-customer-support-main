@@ -2,7 +2,7 @@
 
 本项目展示一条聚焦的 LangGraph 主线：
 
-> Adaptive RAG + Hybrid Retrieval + Knowledge Governance + Human-in-the-loop
+> Adaptive RAG + Dense Retrieval + Rerank + Knowledge Governance + Human-in-the-loop
 
 普通用户通过远端 Qdrant 查询旅行政策；管理员可以发布、更新、下线或删除知识文档，但所有远端写操作都必须经过身份校验和 LangGraph `interrupt()` 审批。
 
@@ -11,16 +11,27 @@
 ## 架构
 
 ```text
-Query Router
-├─ direct      普通对话，以及不支持的实时订单请求
-├─ knowledge   Dense/Hybrid → Rerank → Evidence Grade → Rewrite
-└─ admin       Role Check → Change Plan → interrupt() → Qdrant Mutation
+Safety Guard
+├─ 不安全或门控异常 → END
+└─ 安全 → Query Router
+          ├─ direct      普通对话，以及不支持的实时订单请求
+          ├─ knowledge   问题拆解 → Dense → 分数过滤 → Rerank → 条件级证据覆盖评估
+          │              ├─ 全部覆盖 → 生成回答 → 事实核验
+          │              ├─ 部分覆盖 → 定向补检索 → 部分回答 → 事实核验
+          │              └─ 完全无证据 → 明确拒答
+          └─ admin       Role Check → Change Plan → interrupt() → Qdrant Mutation
 ```
+
+证据充足不再以“是否搜到文档”判断。系统先把问题拆成原子条件，再逐项检查证据能否
+直接支持、元数据是否仍有效、不同证据是否冲突。只有所有必需条件都得到支持时才生成
+完整回答；部分条件有证据时会保留可回答部分并明确说明缺口。生成后的事实声明还会再做
+一次证据核验，未通过时重写或安全终止。
 
 关键代码：
 
 - `customer_support_chat/app/graph.py`：统一工作流和 HITL
 - `customer_support_chat/app/services/adaptive_rag.py`：Adaptive RAG
+- `customer_support_chat/app/services/safety_guard.py`：微调模型输入门控与失败关闭
 - `customer_support_chat/app/services/knowledge_admin.py`：知识库预览、发布、下线、删除、审计和幂等
 - `customer_support_chat/app/services/routing/adaptive_router.py`：三路 Router
 - `rag_baseline/index_dense.py`：首次完整建库
@@ -40,6 +51,13 @@ EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 EMBEDDING_MODEL=text-embedding-v4
 EMBEDDING_DIMENSIONS=1024
 
+# 阿里云百炼微调输入门控；Key/Base URL 默认复用 Embedding 配置
+GUARD_MODEL=qwen3-8b-c63b20bff226
+
+RAG_DENSE_SCORE_THRESHOLD=0.45
+RAG_TOP_K=4
+RAG_RERANK_ENABLED=true
+
 QDRANT_URL=https://你的-qdrant-地址:6333
 QDRANT_KEY=你的_Qdrant_Key
 QDRANT_COLLECTION=synthetic_travel_policies_dense_v1
@@ -47,6 +65,10 @@ QDRANT_COLLECTION=synthetic_travel_policies_dense_v1
 KNOWLEDGE_ADMIN_TOKEN=设置一个强管理员令牌
 KNOWLEDGE_AUDIT_PATH=./user_data/knowledge_operation_audit.jsonl
 ```
+
+所有聊天模型调用均关闭 Thinking 模式：DeepSeek 请求使用
+`thinking.type=disabled`，阿里云百炼/Qwen 请求使用 `enable_thinking=false`。
+Embedding 接口不涉及 Thinking 模式。
 
 管理员令牌只用于 Web API 鉴权，不会写入 Graph State、聊天历史或审计日志。
 
@@ -69,6 +91,28 @@ uv pip install --python .venv\Scripts\python.exe "langgraph-cli[inmem]==0.1.79"
 `--recreate` 会删除并重建 `QDRANT_COLLECTION`，已有数据需要保留时不要执行。
 
 ## 启动
+
+### macOS / Linux 一键启动（推荐）
+
+```bash
+./scripts/dev.sh
+```
+
+脚本会在首次运行时创建 `.venv`、安装依赖，同时启动 LangGraph 和 Web。
+如果默认端口被其他程序占用，会自动选择相邻的可用端口，并确保 Web 使用正确的
+LangGraph 地址。常用命令：
+
+```bash
+./scripts/dev.sh status   # 查看状态和实际端口
+./scripts/dev.sh logs     # 持续查看两个服务的日志
+./scripts/dev.sh restart  # 安全重启本项目进程
+./scripts/dev.sh stop     # 停止本项目进程
+```
+
+进程信息和日志保存在 `.run/`；脚本只会停止由当前项目 `.venv` 启动并记录的进程，
+不会终止占用默认端口的其他程序。
+
+### 手动启动
 
 终端一：
 
@@ -96,12 +140,11 @@ uv pip install --python .venv\Scripts\python.exe "langgraph-cli[inmem]==0.1.79"
 
 打开 Web 后会先进入登录页：
 
-- **普通用户**：填写显示名称即可进入，只能进行知识问答。
-- **知识管理员**：填写显示名称和 `.env` 中的 `KNOWLEDGE_ADMIN_TOKEN`，可切换到知识治理模式。
+- **普通用户**：无需用户名或密码，点击“直接进入知识问答”。
+- **知识管理员**：只需输入 `.env` 中的 `KNOWLEDGE_ADMIN_TOKEN`，可切换到知识治理模式。
 
-管理员令牌只保存在当前浏览器标签页的 `sessionStorage` 中，用于为
-`/admin/chat` 和审批接口设置 `X-Admin-Token`；服务端会同时校验当前会话的管理员角色。
-退出登录后，浏览器中的令牌和服务端登录状态都会清除。
+管理员密码只在登录时提交并校验，不写入聊天历史、Graph State 或浏览器存储。登录成功后
+由 HttpOnly 会话 Cookie 维持管理员身份；退出登录后服务端登录状态和 Cookie 都会清除。
 
 ## 普通知识问答
 
@@ -118,7 +161,28 @@ uv pip install --python .venv\Scripts\python.exe "langgraph-cli[inmem]==0.1.79"
 
 ### Web 页面
 
-使用管理员身份登录，切换到“知识治理”模式后直接输入治理命令：
+使用管理员身份登录并切换到“知识治理”模式。治理操作台与知识问答记录相互独立，
+不会把发布、下线、审批结果显示成聊天消息。页面提供两个明确入口：
+
+- **新建政策**：填写结构化信息和 Markdown 正文，生成发布预览。
+- **管理已发布政策**：按 Qdrant Metadata 中的 `document_id` 和可选版本生成下线或永久删除预览。
+
+发布流程如下：
+
+1. 填写政策标题、唯一文档 ID、分类、版本和生效日期。
+2. 在正文编辑器中使用 Markdown 编写政策。
+3. 点击“生成发布预览”。系统会在 `datasets/synthetic_travel/documents/`
+   生成规范的 Markdown 源文件，但此时不会修改远端知识库。
+4. 在审批弹窗核对 Metadata、Chunk 数和影响范围。
+5. 点击“确认执行”后才会写入远端 Qdrant；选择“暂不执行”不会修改远端数据。
+
+相同文档 ID 与版本不会被静默覆盖。更新已有政策时应提高版本号，再提交审批。
+
+下线/删除无需发送自然语言消息。在“管理已发布政策”中填写文档 ID 和版本，点击
+“预览下线”或“预览永久删除”即可弹出确认框。下线只把匹配 Chunk 标记为
+`archived` 并停止参与检索；永久删除才会移除匹配 Chunk。
+
+后端仍兼容以下管理命令，便于 API 调试：
 
 ```text
 /admin 发布知识库文档 flight_change_policy.md
@@ -131,21 +195,22 @@ uv pip install --python .venv\Scripts\python.exe "langgraph-cli[inmem]==0.1.79"
 ### PowerShell API 示例
 
 ```powershell
-$headers = @{"X-Admin-Token"="你在.env中配置的令牌"}
+$login = @{role="admin"; admin_token="你在.env中配置的令牌"} | ConvertTo-Json
+Invoke-RestMethod -Uri http://127.0.0.1:8000/auth/login -Method Post `
+  -ContentType "application/json" -Body $login -SessionVariable adminSession
+
 $body = @{message="发布知识库文档 flight_change_policy.md"} | ConvertTo-Json
 
 Invoke-RestMethod `
   -Uri http://127.0.0.1:8000/admin/chat `
   -Method Post `
-  -Headers $headers `
   -ContentType "application/json" `
   -Body $body `
-  -SessionVariable adminSession
+  -WebSession $adminSession
 
 Invoke-RestMethod `
   -Uri http://127.0.0.1:8000/approve-action `
   -Method Post `
-  -Headers $headers `
   -WebSession $adminSession
 ```
 
@@ -183,4 +248,4 @@ source: internal-policy-center
 git diff --check
 ```
 
-测试覆盖 Router、Weighted RRF、Metadata、路径隔离、无数据库审计、幂等、管理员权限、拒绝审批和修改参数后二次确认。
+测试覆盖 Router、Dense/Rerank 候选处理、Metadata、路径隔离、无数据库审计、幂等、管理员权限、拒绝审批和修改参数后二次确认。

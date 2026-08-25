@@ -17,6 +17,7 @@ from customer_support_chat.app.core.state import State
 from customer_support_chat.app.services.adaptive_rag import adaptive_rag_service
 from customer_support_chat.app.services.knowledge_admin import knowledge_admin_service
 from customer_support_chat.app.services.routing import route_user_request
+from customer_support_chat.app.services.safety_guard import safety_guard_service
 
 
 settings = get_settings()
@@ -40,13 +41,36 @@ def _latest_query(state: State) -> str:
 def prepare_request(state: State) -> dict:
     return {
         "query": _latest_query(state),
+        "safety_decision": {},
         "retrieval_query": "",
         "retrieved_documents": [],
+        "requirements": [],
+        "query_constraints": {},
+        "evidence_assessment": {},
+        "missing_requirements": [],
+        "supported_requirements": [],
         "rewrite_count": 0,
+        "answer_draft": "",
+        "answer_verification": {},
+        "generation_retry_count": 0,
         "admin_authorized": False,
         "knowledge_change_plan": {},
         "knowledge_change_result": {},
     }
+
+
+def safety_guard(state: State) -> dict:
+    decision = safety_guard_service.classify(state["query"])
+    logger.info("safety_guard label=%s reason=%s", decision["label"], decision["reason"])
+    return {"safety_decision": decision}
+
+
+def after_safety_guard(state: State) -> Literal["query_router", "safety_blocked"]:
+    return "query_router" if state.get("safety_decision", {}).get("safe") is True else "safety_blocked"
+
+
+def safety_blocked(state: State) -> dict:
+    return {"messages": [AIMessage(content="该请求未通过安全检查，系统已停止处理。")]}
 
 
 def query_router(state: State) -> dict:
@@ -56,7 +80,7 @@ def query_router(state: State) -> dict:
         logger.exception("query router failed: %s", exc)
         payload = {
             "route": "direct", "domain": "general", "intent": "unknown",
-            "complexity": "simple", "confidence": 0.0, "reason": "路由服务不可用",
+            "confidence": 0.0, "reason": "路由服务不可用",
         }
     logger.info(
         "route=%s domain=%s intent=%s confidence=%.2f reason=%s",
@@ -66,13 +90,13 @@ def query_router(state: State) -> dict:
     return {"route_decision": payload}
 
 
-def choose_route(state: State) -> Literal["clarify", "direct", "knowledge_retrieve", "admin_authorize"]:
+def choose_route(state: State) -> Literal["clarify", "direct", "analyze_requirements", "admin_authorize"]:
     decision = state["route_decision"]
     if decision["confidence"] < settings.ROUTER_CONFIDENCE_THRESHOLD:
         return "clarify"
     return {
         "direct": "direct",
-        "knowledge": "knowledge_retrieve",
+        "knowledge": "analyze_requirements",
         "admin": "admin_authorize",
     }[decision["route"]]
 
@@ -95,68 +119,189 @@ def direct_answer(state: State) -> dict:
     return {"messages": [AIMessage(content=response.content)]}
 
 
+def analyze_requirements(state: State) -> dict:
+    analysis = adaptive_rag_service.analyze_requirements(
+        state["query"], state["route_decision"]["domain"]
+    )
+    logger.info(
+        "requirements=%d constraints=%s",
+        len(analysis["requirements"]), analysis["constraints"],
+    )
+    return {
+        "requirements": analysis["requirements"],
+        "query_constraints": analysis["constraints"],
+    }
+
+
 def knowledge_retrieve(state: State) -> dict:
     decision = state["route_decision"]
     retrieval_query = state.get("retrieval_query") or state["query"]
-    complexity = "complex" if state.get("rewrite_count", 0) else decision.get("complexity", "simple")
     try:
-        strategy, documents = adaptive_rag_service.retrieve(
-            retrieval_query, decision["domain"], complexity
+        queries = [retrieval_query]
+        if state.get("rewrite_count", 0) and state.get("missing_requirements"):
+            missing = set(state["missing_requirements"])
+            queries = [
+                item["question"] for item in state["requirements"]
+                if item["id"] in missing
+            ] or queries
+        new_documents = []
+        strategy = "dense+rerank"
+        for query in queries:
+            strategy, query_documents = adaptive_rag_service.retrieve(
+                query, decision["domain"]
+            )
+            new_documents.extend(query_documents)
+        merged = {
+            (item["document_id"], item.get("version", ""), item["chunk_index"]): item
+            for item in state.get("retrieved_documents", [])
+        }
+        for item in new_documents:
+            merged[(item["document_id"], item.get("version", ""), item["chunk_index"])] = item
+        documents = sorted(
+            merged.values(), key=lambda item: item.get("score", 0.0), reverse=True
+        )[:12]
+        assessment = adaptive_rag_service.assess_coverage(
+            state["query"], state["requirements"], documents
         )
-        grade = adaptive_rag_service.grade(state["query"], documents)
     except Exception as exc:
         logger.exception("knowledge retrieval failed: %s", exc)
-        strategy, documents = ("hybrid" if complexity == "complex" else "dense"), []
+        strategy, documents = "dense+rerank", []
         return {
             "retrieval_query": retrieval_query,
             "retrieval_strategy": strategy,
             "retrieved_documents": [],
+            "evidence_assessment": {},
+            "missing_requirements": [
+                item["id"] for item in state.get("requirements", []) if item.get("required", True)
+            ],
+            "supported_requirements": [],
             "evidence_sufficient": False,
             "evidence_reason": "知识库连接或检索失败",
         }
     logger.info(
         "strategy=%s documents=%d evidence=%s reason=%s",
-        strategy, len(documents), grade.sufficient, grade.reason,
+        strategy, len(documents), assessment["sufficient"], assessment["missing_requirements"],
     )
     return {
         "retrieval_query": retrieval_query,
         "retrieval_strategy": strategy,
         "retrieved_documents": documents,
-        "evidence_sufficient": grade.sufficient,
-        "evidence_reason": grade.reason,
+        "evidence_assessment": assessment,
+        "missing_requirements": assessment["missing_requirements"],
+        "supported_requirements": assessment["supported_requirements"],
+        "evidence_sufficient": assessment["sufficient"],
+        "evidence_reason": (
+            f"条件覆盖率 {assessment['coverage_score']:.0%}；"
+            f"缺失条件：{', '.join(assessment['missing_requirements']) or '无'}；"
+            f"冲突：{'；'.join(assessment['contradictions']) or '无'}"
+        ),
     }
 
 
-def after_evidence(state: State) -> Literal["knowledge_answer", "rewrite_query", "insufficient_evidence"]:
+def after_evidence(state: State) -> Literal[
+    "knowledge_answer", "targeted_rewrite", "partial_answer", "insufficient_evidence"
+]:
     if state.get("evidence_sufficient"):
         return "knowledge_answer"
-    return "rewrite_query" if state.get("rewrite_count", 0) < 1 else "insufficient_evidence"
+    if state.get("rewrite_count", 0) < 1 and state.get("missing_requirements"):
+        return "targeted_rewrite"
+    if state.get("supported_requirements"):
+        return "partial_answer"
+    return "insufficient_evidence"
 
 
-def rewrite_query(state: State) -> dict:
-    try:
-        rewritten = adaptive_rag_service.rewrite(state["query"], state["route_decision"]["domain"])
-    except Exception as exc:
-        logger.warning("query rewrite failed; retrying original query with hybrid retrieval: %s", exc)
-        rewritten = state["query"]
-    logger.info("query_rewrite original=%r rewritten=%r", state["query"], rewritten)
+def targeted_rewrite(state: State) -> dict:
+    rewritten = adaptive_rag_service.targeted_query(
+        state["requirements"], state.get("missing_requirements", [])
+    ) or state["query"]
+    logger.info("targeted_rewrite missing=%s query=%r", state.get("missing_requirements"), rewritten)
     return {"retrieval_query": rewritten, "rewrite_count": state.get("rewrite_count", 0) + 1}
 
 
-def knowledge_answer(state: State) -> dict:
+def _draft_answer(state: State, partial: bool) -> dict:
     evidence = "\n\n".join(
         f"[{index}] {doc['title']} | v{doc.get('version', '')} | {doc.get('section_title', '')}\n"
         f"{doc.get('content', '')}"
         for index, doc in enumerate(state["retrieved_documents"], 1)
     )
+    requirement_map = {item["id"]: item["question"] for item in state["requirements"]}
+    missing = [requirement_map[item] for item in state.get("missing_requirements", []) if item in requirement_map]
+    instruction = (
+        "完整回答所有已验证条件。"
+        if not partial else
+        "只回答有直接证据支持的条件，并明确列出以下无法确认的事项：" + "；".join(missing)
+    )
     response = llm.invoke([
         SystemMessage(content=(
             "你是旅行政策问答助手。只能依据给定证据回答，不得用常识补全事实。"
-            "注意适用范围、版本、日期和例外。结尾用“依据：”列出实际使用的编号和来源。"
+            "注意适用范围、版本、日期和例外。每个事实结论都必须能由证据直接推出。"
+            "结尾用“依据：”列出实际使用的编号和来源。" + instruction
         )),
         HumanMessage(content=f"问题：{state['query']}\n\n证据：\n{evidence}"),
     ])
-    return {"messages": [AIMessage(content=response.content)]}
+    return {"answer_draft": str(response.content)}
+
+
+def knowledge_answer(state: State) -> dict:
+    return _draft_answer(state, partial=False)
+
+
+def partial_answer(state: State) -> dict:
+    return _draft_answer(state, partial=True)
+
+
+def verify_answer(state: State) -> dict:
+    verification = adaptive_rag_service.verify_answer(
+        state["query"], state["answer_draft"], state["retrieved_documents"]
+    )
+    logger.info(
+        "answer_grounded=%s unsupported_claims=%d reason=%s",
+        verification["grounded"], len(verification["unsupported_claims"]), verification["reason"],
+    )
+    return {"answer_verification": verification}
+
+
+def after_answer_verification(state: State) -> Literal[
+    "finalize_answer", "revise_answer", "answer_verification_failed"
+]:
+    if state.get("answer_verification", {}).get("grounded"):
+        return "finalize_answer"
+    if state.get("generation_retry_count", 0) < 1:
+        return "revise_answer"
+    return "answer_verification_failed"
+
+
+def revise_answer(state: State) -> dict:
+    evidence = "\n\n".join(
+        f"[{index}] {doc['title']} | {doc.get('section_title', '')}\n{doc.get('content', '')}"
+        for index, doc in enumerate(state["retrieved_documents"], 1)
+    )
+    unsupported = "；".join(state.get("answer_verification", {}).get("unsupported_claims", []))
+    response = llm.invoke([
+        SystemMessage(content=(
+            "重写回答，删除或明确标注所有没有证据支持的声明。只能保留给定证据能直接推出的事实，"
+            "不要尝试用常识补全。保留清晰的依据列表。"
+        )),
+        HumanMessage(content=(
+            f"问题：{state['query']}\n原回答：{state['answer_draft']}\n"
+            f"无依据声明：{unsupported or state['answer_verification'].get('reason', '')}\n\n证据：\n{evidence}"
+        )),
+    ])
+    return {
+        "answer_draft": str(response.content),
+        "generation_retry_count": state.get("generation_retry_count", 0) + 1,
+    }
+
+
+def finalize_answer(state: State) -> dict:
+    return {"messages": [AIMessage(content=state["answer_draft"])]}
+
+
+def answer_verification_failed(state: State) -> dict:
+    return {"messages": [AIMessage(content=(
+        "我找到了部分相关政策，但生成的回答未能通过逐条事实核验，因此暂不提供可能误导的结论。"
+        f"核验原因：{state.get('answer_verification', {}).get('reason', '存在无依据声明')}。"
+    ))]}
 
 
 def insufficient_evidence(state: State) -> dict:
@@ -230,6 +375,7 @@ def admin_confirm(state: State, config: RunnableConfig) -> dict:
             },
             "metadata_preview": plan.get("metadata_preview", {}),
             "chunk_count": plan.get("chunk_count"),
+            "affected_points": plan.get("affected_points"),
             "warning": "批准后将修改远端 Qdrant；参数变化后必须重新确认。",
         })
         if isinstance(decision, str):
@@ -276,12 +422,20 @@ def admin_confirm(state: State, config: RunnableConfig) -> dict:
 
 builder = StateGraph(State)
 builder.add_node("prepare_request", prepare_request)
+builder.add_node("safety_guard", safety_guard)
+builder.add_node("safety_blocked", safety_blocked)
 builder.add_node("query_router", query_router)
 builder.add_node("clarify", clarify)
 builder.add_node("direct", direct_answer)
+builder.add_node("analyze_requirements", analyze_requirements)
 builder.add_node("knowledge_retrieve", knowledge_retrieve)
-builder.add_node("rewrite_query", rewrite_query)
+builder.add_node("targeted_rewrite", targeted_rewrite)
 builder.add_node("knowledge_answer", knowledge_answer)
+builder.add_node("partial_answer", partial_answer)
+builder.add_node("verify_answer", verify_answer)
+builder.add_node("revise_answer", revise_answer)
+builder.add_node("finalize_answer", finalize_answer)
+builder.add_node("answer_verification_failed", answer_verification_failed)
 builder.add_node("insufficient_evidence", insufficient_evidence)
 builder.add_node("admin_authorize", admin_authorize)
 builder.add_node("admin_denied", admin_denied)
@@ -290,13 +444,21 @@ builder.add_node("admin_clarify", admin_clarify)
 builder.add_node("admin_confirm", admin_confirm)
 
 builder.add_edge(START, "prepare_request")
-builder.add_edge("prepare_request", "query_router")
+builder.add_edge("prepare_request", "safety_guard")
+builder.add_conditional_edges("safety_guard", after_safety_guard)
+builder.add_edge("safety_blocked", END)
 builder.add_conditional_edges("query_router", choose_route)
 builder.add_edge("clarify", END)
 builder.add_edge("direct", END)
+builder.add_edge("analyze_requirements", "knowledge_retrieve")
 builder.add_conditional_edges("knowledge_retrieve", after_evidence)
-builder.add_edge("rewrite_query", "knowledge_retrieve")
-builder.add_edge("knowledge_answer", END)
+builder.add_edge("targeted_rewrite", "knowledge_retrieve")
+builder.add_edge("knowledge_answer", "verify_answer")
+builder.add_edge("partial_answer", "verify_answer")
+builder.add_conditional_edges("verify_answer", after_answer_verification)
+builder.add_edge("revise_answer", "verify_answer")
+builder.add_edge("finalize_answer", END)
+builder.add_edge("answer_verification_failed", END)
 builder.add_edge("insufficient_evidence", END)
 builder.add_conditional_edges("admin_authorize", after_admin_authorize)
 builder.add_edge("admin_denied", END)

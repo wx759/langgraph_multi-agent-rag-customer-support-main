@@ -11,7 +11,6 @@ class RouteDecision(BaseModel):
     route: Literal["direct", "knowledge", "admin"]
     domain: Literal["flight", "hotel", "car", "excursion", "general"]
     intent: str
-    complexity: Literal["simple", "complex"] = "simple"
     confidence: float = Field(ge=0.0, le=1.0)
     reason: str
 
@@ -84,11 +83,6 @@ def _deterministic_route(query: str) -> RouteDecision | None:
             route="knowledge",
             domain=_domain(query),
             intent="policy_question",
-            complexity=(
-                "complex"
-                if len(query) >= 35 or len(re.findall(r"(?:并且|同时|以及|如果|但是|分别|和)", query)) >= 2
-                else "simple"
-            ),
             confidence=0.93,
             reason="匹配到政策、费用、资格或适用条件问法",
         )
@@ -120,7 +114,6 @@ def route_user_request(query: str) -> RouteDecision:
 - admin：管理员要求发布、更新、归档或删除知识库政策文档。
 
 intent 用简短英文描述。订单查询、预订、取消、退款和改签属于 direct，系统只说明不支持实时业务操作。
-complexity 判断知识问题是否包含多个条件、编号、数字或需要综合多份政策。
 注意："你是谁"属于 direct；"改签规则是什么"属于 knowledge；"帮我改签"属于 direct；"
 发布 flight_change_policy.md"属于 admin。admin 只表示操作意图，后续仍必须检查管理员身份。
 domain 选择 flight、hotel、car、excursion 或 general。

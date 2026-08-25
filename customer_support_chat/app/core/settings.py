@@ -15,6 +15,9 @@ class Config:
     )
     EMBEDDING_MODEL: str = environ.get("EMBEDDING_MODEL", "text-embedding-v4")
     EMBEDDING_DIMENSIONS: int = int(environ.get("EMBEDDING_DIMENSIONS", "1024"))
+    GUARD_API_KEY: str = environ.get("GUARD_API_KEY", "") or EMBEDDING_API_KEY
+    GUARD_BASE_URL: str = environ.get("GUARD_BASE_URL", "") or EMBEDDING_BASE_URL
+    GUARD_MODEL: str = environ.get("GUARD_MODEL", "qwen3-8b-c63b20bff226")
     MAX_TOKENS: int = int(environ.get("MAX_TOKENS", "1000"))  # Limit tokens to control costs
     
     LOG_LEVEL: str = environ.get("LOG_LEVEL", "DEBUG")
@@ -26,8 +29,9 @@ class Config:
     ROUTER_CONFIDENCE_THRESHOLD: float = float(
         environ.get("ROUTER_CONFIDENCE_THRESHOLD", "0.65")
     )
-    RAG_DENSE_WEIGHT: float = float(environ.get("RAG_DENSE_WEIGHT", "0.65"))
-    RAG_BM25_WEIGHT: float = float(environ.get("RAG_BM25_WEIGHT", "0.35"))
+    RAG_DENSE_SCORE_THRESHOLD: float = float(
+        environ.get("RAG_DENSE_SCORE_THRESHOLD", "0.45")
+    )
     RAG_TOP_K: int = int(environ.get("RAG_TOP_K", "4"))
     RAG_RERANK_ENABLED: bool = environ.get("RAG_RERANK_ENABLED", "true").lower() == "true"
     KNOWLEDGE_ADMIN_TOKEN: str = environ.get("KNOWLEDGE_ADMIN_TOKEN", "")
@@ -39,10 +43,10 @@ def get_settings():
     return Config()
 
 
-def chat_model_extra_body() -> dict:
-    """Return provider-specific OpenAI-compatible request options."""
-    settings = get_settings()
-    if "deepseek.com" in settings.OPENAI_BASE_URL:
+def chat_model_extra_body(base_url: str | None = None) -> dict:
+    """Disable thinking for every supported OpenAI-compatible chat provider."""
+    provider_url = base_url if base_url is not None else get_settings().OPENAI_BASE_URL
+    if "deepseek.com" in provider_url:
         # DeepSeek V4 enables thinking by default. Its thinking mode rejects
         # the forced tool_choice used by LangChain structured output and some
         # of this graph's tool-bound agents, so run this application in the
