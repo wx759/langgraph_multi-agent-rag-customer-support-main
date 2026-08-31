@@ -34,6 +34,10 @@ class Config:
     )
     RAG_TOP_K: int = int(environ.get("RAG_TOP_K", "4"))
     RAG_RERANK_ENABLED: bool = environ.get("RAG_RERANK_ENABLED", "true").lower() == "true"
+    RAG_RRF_DENSE_WEIGHT: float = float(environ.get("RAG_RRF_DENSE_WEIGHT", "0.6"))
+    RAG_RRF_BM25_WEIGHT: float = float(environ.get("RAG_RRF_BM25_WEIGHT", "0.4"))
+    RAG_RRF_K: int = int(environ.get("RAG_RRF_K", "60"))
+    RAG_MAX_REWRITE_COUNT: int = int(environ.get("RAG_MAX_REWRITE_COUNT", "1"))
     KNOWLEDGE_ADMIN_TOKEN: str = environ.get("KNOWLEDGE_ADMIN_TOKEN", "")
     KNOWLEDGE_AUDIT_PATH: str = environ.get(
         "KNOWLEDGE_AUDIT_PATH", "./user_data/knowledge_operation_audit.jsonl"

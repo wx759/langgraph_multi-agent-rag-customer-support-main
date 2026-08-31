@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from datetime import date
+from collections import Counter, defaultdict
+import math
 from pathlib import Path
+import re
 from typing import Any, Literal
 
 from langchain_openai import ChatOpenAI
@@ -52,6 +55,10 @@ class AnswerVerification(BaseModel):
     reason: str
 
 
+class RewrittenQuery(BaseModel):
+    query: str
+
+
 class AdaptiveRAGService:
     """One knowledge service shared by every business domain."""
 
@@ -80,7 +87,26 @@ class AdaptiveRAGService:
         self.query_analyzer = base_model.with_structured_output(QueryAnalysis)
         self.coverage_grader = base_model.with_structured_output(EvidenceCoverage)
         self.answer_verifier = base_model.with_structured_output(AnswerVerification)
+        self.query_rewriter = base_model.with_structured_output(RewrittenQuery)
         self.llm = base_model
+
+    @staticmethod
+    def rule_based_complexity(
+        query: str,
+        requirements: list[dict[str, Any]],
+        constraints: dict[str, Any],
+    ) -> tuple[str, int]:
+        """Choose retrieval strength after semantic requirement analysis."""
+        score = 0
+        if len(requirements) > 1:
+            score += 2
+        if len(constraints) >= 2:
+            score += 1
+        if any(word in query for word in ("如果", "同时", "并且", "而且", "以及", "但是", "另外")):
+            score += 1
+        if len(query) >= 40:
+            score += 1
+        return ("complex" if score >= 2 else "simple", score)
 
     def analyze_requirements(self, query: str, domain: str) -> dict[str, Any]:
         """Split a user question into independently verifiable requirements."""
@@ -164,6 +190,85 @@ class AdaptiveRAGService:
         return results
 
     @staticmethod
+    def _bm25_terms(text: str) -> list[str]:
+        """Tokenize policy text without adding a runtime segmentation dependency."""
+        normalized = re.sub(r"\s+", "", text.lower())
+        ascii_terms = re.findall(r"[a-z0-9]+", normalized)
+        chinese_runs = re.findall(r"[\u4e00-\u9fff]+", normalized)
+        chinese_terms = [
+            run[index:index + 2]
+            for run in chinese_runs
+            for index in range(max(1, len(run) - 1))
+        ]
+        return ascii_terms + chinese_terms
+
+    def _bm25(self, query: str, domain: str, limit: int = 30) -> list[dict]:
+        """Rank the local governed corpus lexically for hybrid retrieval."""
+        candidates = []
+        for chunk in self.chunk_lookup.values():
+            payload = {
+                "effective_date": chunk.effective_date,
+                "expiry_date": chunk.expiry_date,
+            }
+            if chunk.status != "active" or not self._domain_matches(chunk.category, domain):
+                continue
+            if not self._temporally_valid(payload):
+                continue
+            candidates.append(chunk)
+        if not candidates:
+            return []
+
+        tokenized = [self._bm25_terms(f"{item.title} {item.section_title} {item.content}") for item in candidates]
+        query_terms = self._bm25_terms(query)
+        if not query_terms:
+            return []
+        document_frequency: Counter[str] = Counter()
+        for terms in tokenized:
+            document_frequency.update(set(terms))
+        average_length = sum(map(len, tokenized)) / len(tokenized) or 1.0
+        scored = []
+        for chunk, terms in zip(candidates, tokenized):
+            frequencies = Counter(terms)
+            score = 0.0
+            for term in query_terms:
+                frequency = frequencies[term]
+                if not frequency:
+                    continue
+                frequency_in_docs = document_frequency[term]
+                inverse_frequency = math.log(1 + (len(candidates) - frequency_in_docs + 0.5) / (frequency_in_docs + 0.5))
+                denominator = frequency + 1.5 * (1 - 0.75 + 0.75 * len(terms) / average_length)
+                score += inverse_frequency * frequency * 2.5 / denominator
+            if score <= 0:
+                continue
+            scored.append({
+                "document_id": chunk.document_id, "chunk_index": chunk.chunk_index,
+                "score": score, "bm25_score": score, "title": chunk.title,
+                "category": chunk.category, "domain": chunk.category.split("_", 1)[0],
+                "document_type": chunk.document_type, "version": chunk.version,
+                "status": chunk.status, "effective_date": chunk.effective_date,
+                "expiry_date": chunk.expiry_date, "source": chunk.source,
+                "source_path": chunk.source_path, "section_title": chunk.section_title,
+                "content": chunk.content,
+            })
+        return sorted(scored, key=lambda item: item["score"], reverse=True)[:limit]
+
+    def _weighted_rrf(self, dense: list[dict], bm25: list[dict]) -> list[dict]:
+        scores: defaultdict[tuple[str, str, int], float] = defaultdict(float)
+        documents: dict[tuple[str, str, int], dict] = {}
+        for results, weight in (
+            (dense, self.settings.RAG_RRF_DENSE_WEIGHT),
+            (bm25, self.settings.RAG_RRF_BM25_WEIGHT),
+        ):
+            for rank, item in enumerate(results, 1):
+                key = (item["document_id"], str(item.get("version", "")), item["chunk_index"])
+                documents.setdefault(key, item)
+                scores[key] += weight / (self.settings.RAG_RRF_K + rank)
+        return [
+            {**documents[key], "score": score, "fusion_score": score}
+            for key, score in sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
+        ]
+
+    @staticmethod
     def _latest_unique(items: list[dict], limit: int) -> list[dict]:
         ordered = sorted(
             items,
@@ -189,15 +294,21 @@ class AdaptiveRAGService:
                 break
         return result
 
-    def retrieve(self, query: str, domain: str) -> tuple[str, list[dict]]:
-        candidates = self._dense(query, domain)
+    def retrieve(self, query: str, domain: str, strategy: str = "dense") -> tuple[str, list[dict]]:
+        if strategy == "hybrid":
+            candidates = self._weighted_rrf(self._dense(query, domain), self._bm25(query, domain))
+        elif strategy == "dense":
+            candidates = self._dense(query, domain)
+        else:
+            raise ValueError(f"Unsupported retrieval strategy: {strategy}")
         candidates = self._latest_unique(candidates, 10)
         if self.settings.RAG_RERANK_ENABLED and candidates:
             try:
                 candidates = self.reranker.rerank(query, candidates)
             except Exception as exc:
                 logger.warning("Rerank failed; using dense order: %s", exc)
-        return "dense+rerank" if self.settings.RAG_RERANK_ENABLED else "dense", candidates[: self.settings.RAG_TOP_K]
+        label = strategy + ("+rerank" if self.settings.RAG_RERANK_ENABLED else "")
+        return label, candidates[: self.settings.RAG_TOP_K]
 
     def grade(self, query: str, documents: list[dict]) -> EvidenceGrade:
         if not documents:
@@ -318,6 +429,28 @@ class AdaptiveRAGService:
     def targeted_query(requirements: list[dict[str, Any]], missing_ids: list[str]) -> str:
         missing = set(missing_ids)
         return "；".join(item["question"] for item in requirements if item["id"] in missing)
+
+    def rewrite_requirement(
+        self,
+        original_query: str,
+        requirement: dict[str, Any],
+        constraints: dict[str, Any],
+        domain: str,
+    ) -> str:
+        """Rewrite one missing requirement into a self-contained retrieval query."""
+        fallback = str(requirement["question"]).strip()
+        try:
+            result = self.query_rewriter.invoke(
+                "把缺失需求改写成一条可独立检索的政策查询。补入原问题中与该需求有关的"
+                "地区、票种、日期、时间、渠道和对象限制；保留数字与否定条件；不要回答，"
+                "不要加入用户未提供的事实。\n"
+                f"业务领域：{domain}\n原问题：{original_query}\n"
+                f"已提取限制：{constraints}\n缺失需求：{fallback}"
+            )
+            return result.query.strip() or fallback
+        except Exception as exc:
+            logger.warning("Targeted query rewrite failed; using atomic requirement: %s", exc)
+            return fallback
 
     def verify_answer(self, query: str, answer: str, documents: list[dict]) -> dict[str, Any]:
         evidence = "\n\n".join(

@@ -46,10 +46,13 @@ def prepare_request(state: State) -> dict:
         "retrieved_documents": [],
         "requirements": [],
         "query_constraints": {},
+        "query_complexity": "",
+        "complexity_score": 0,
         "evidence_assessment": {},
         "missing_requirements": [],
         "supported_requirements": [],
         "rewrite_count": 0,
+        "targeted_queries": [],
         "answer_draft": "",
         "answer_verification": {},
         "generation_retry_count": 0,
@@ -133,22 +136,30 @@ def analyze_requirements(state: State) -> dict:
     }
 
 
+def decide_retrieval_strategy(state: State) -> dict:
+    complexity, score = adaptive_rag_service.rule_based_complexity(
+        state["query"], state["requirements"], state.get("query_constraints", {})
+    )
+    strategy = "hybrid" if complexity == "complex" else "dense"
+    logger.info("query_complexity=%s score=%d strategy=%s", complexity, score, strategy)
+    return {
+        "query_complexity": complexity,
+        "complexity_score": score,
+        "retrieval_strategy": strategy,
+    }
+
+
 def knowledge_retrieve(state: State) -> dict:
     decision = state["route_decision"]
     retrieval_query = state.get("retrieval_query") or state["query"]
     try:
-        queries = [retrieval_query]
-        if state.get("rewrite_count", 0) and state.get("missing_requirements"):
-            missing = set(state["missing_requirements"])
-            queries = [
-                item["question"] for item in state["requirements"]
-                if item["id"] in missing
-            ] or queries
+        queries = state.get("targeted_queries") or [retrieval_query]
         new_documents = []
-        strategy = "dense+rerank"
+        base_strategy = state.get("retrieval_strategy", "dense").split("+", 1)[0]
+        strategy = base_strategy
         for query in queries:
             strategy, query_documents = adaptive_rag_service.retrieve(
-                query, decision["domain"]
+                query, decision["domain"], base_strategy
             )
             new_documents.extend(query_documents)
         merged = {
@@ -165,7 +176,7 @@ def knowledge_retrieve(state: State) -> dict:
         )
     except Exception as exc:
         logger.exception("knowledge retrieval failed: %s", exc)
-        strategy, documents = "dense+rerank", []
+        strategy, documents = state.get("retrieval_strategy", "dense"), []
         return {
             "retrieval_query": retrieval_query,
             "retrieval_strategy": strategy,
@@ -199,11 +210,24 @@ def knowledge_retrieve(state: State) -> dict:
 
 
 def after_evidence(state: State) -> Literal[
-    "knowledge_answer", "targeted_rewrite", "partial_answer", "insufficient_evidence"
+    "knowledge_answer", "targeted_rewrite", "partial_answer", "insufficient_evidence",
+    "evidence_conflict",
 ]:
+    assessment = state.get("evidence_assessment", {})
+    if assessment.get("contradictions") or any(
+        item.get("status") == "contradicted"
+        for item in assessment.get("requirements", [])
+    ):
+        return "evidence_conflict"
+    if assessment.get("metadata_valid") is False:
+        return "insufficient_evidence"
     if state.get("evidence_sufficient"):
         return "knowledge_answer"
-    if state.get("rewrite_count", 0) < 1 and state.get("missing_requirements"):
+    if (
+        state.get("supported_requirements")
+        and state.get("rewrite_count", 0) < settings.RAG_MAX_REWRITE_COUNT
+        and state.get("missing_requirements")
+    ):
         return "targeted_rewrite"
     if state.get("supported_requirements"):
         return "partial_answer"
@@ -211,11 +235,22 @@ def after_evidence(state: State) -> Literal[
 
 
 def targeted_rewrite(state: State) -> dict:
-    rewritten = adaptive_rag_service.targeted_query(
-        state["requirements"], state.get("missing_requirements", [])
-    ) or state["query"]
-    logger.info("targeted_rewrite missing=%s query=%r", state.get("missing_requirements"), rewritten)
-    return {"retrieval_query": rewritten, "rewrite_count": state.get("rewrite_count", 0) + 1}
+    missing = set(state.get("missing_requirements", []))
+    rewritten_queries = [
+        adaptive_rag_service.rewrite_requirement(
+            state["query"], item, state.get("query_constraints", {}),
+            state["route_decision"]["domain"],
+        )
+        for item in state["requirements"]
+        if item["id"] in missing
+    ]
+    retrieval_query = "；".join(rewritten_queries) or state["query"]
+    logger.info("targeted_rewrite missing=%s queries=%r", sorted(missing), rewritten_queries)
+    return {
+        "retrieval_query": retrieval_query,
+        "targeted_queries": rewritten_queries,
+        "rewrite_count": state.get("rewrite_count", 0) + 1,
+    }
 
 
 def _draft_answer(state: State, partial: bool) -> dict:
@@ -308,6 +343,15 @@ def insufficient_evidence(state: State) -> dict:
     return {"messages": [AIMessage(content=(
         "我已尝试检索并改写查询，但当前知识库仍没有足够证据可靠回答这个问题。"
         f"证据评估：{state.get('evidence_reason', '证据不足')}。请补充条件或联系人工客服。"
+    ))]}
+
+
+def evidence_conflict(state: State) -> dict:
+    conflicts = state.get("evidence_assessment", {}).get("contradictions", [])
+    detail = "；".join(conflicts) or "有效政策对同一需求给出了互相冲突的结论"
+    return {"messages": [AIMessage(content=(
+        "当前有效政策证据之间存在冲突，我不能自行选择其中一个结论。"
+        f"冲突说明：{detail}。请联系知识管理员或人工客服核实。"
     ))]}
 
 
@@ -428,6 +472,7 @@ builder.add_node("query_router", query_router)
 builder.add_node("clarify", clarify)
 builder.add_node("direct", direct_answer)
 builder.add_node("analyze_requirements", analyze_requirements)
+builder.add_node("decide_retrieval_strategy", decide_retrieval_strategy)
 builder.add_node("knowledge_retrieve", knowledge_retrieve)
 builder.add_node("targeted_rewrite", targeted_rewrite)
 builder.add_node("knowledge_answer", knowledge_answer)
@@ -437,6 +482,7 @@ builder.add_node("revise_answer", revise_answer)
 builder.add_node("finalize_answer", finalize_answer)
 builder.add_node("answer_verification_failed", answer_verification_failed)
 builder.add_node("insufficient_evidence", insufficient_evidence)
+builder.add_node("evidence_conflict", evidence_conflict)
 builder.add_node("admin_authorize", admin_authorize)
 builder.add_node("admin_denied", admin_denied)
 builder.add_node("admin_plan", admin_plan)
@@ -450,7 +496,8 @@ builder.add_edge("safety_blocked", END)
 builder.add_conditional_edges("query_router", choose_route)
 builder.add_edge("clarify", END)
 builder.add_edge("direct", END)
-builder.add_edge("analyze_requirements", "knowledge_retrieve")
+builder.add_edge("analyze_requirements", "decide_retrieval_strategy")
+builder.add_edge("decide_retrieval_strategy", "knowledge_retrieve")
 builder.add_conditional_edges("knowledge_retrieve", after_evidence)
 builder.add_edge("targeted_rewrite", "knowledge_retrieve")
 builder.add_edge("knowledge_answer", "verify_answer")
@@ -460,6 +507,7 @@ builder.add_edge("revise_answer", "verify_answer")
 builder.add_edge("finalize_answer", END)
 builder.add_edge("answer_verification_failed", END)
 builder.add_edge("insufficient_evidence", END)
+builder.add_edge("evidence_conflict", END)
 builder.add_conditional_edges("admin_authorize", after_admin_authorize)
 builder.add_edge("admin_denied", END)
 builder.add_conditional_edges("admin_plan", after_admin_plan)

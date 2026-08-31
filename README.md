@@ -2,7 +2,7 @@
 
 本项目展示一条聚焦的 LangGraph 主线：
 
-> Adaptive RAG + Dense Retrieval + Rerank + Knowledge Governance + Human-in-the-loop
+> Complexity Routing + Dense/Hybrid Retrieval + Requirement-level Evidence Feedback + Human-in-the-loop
 
 普通用户通过远端 Qdrant 查询旅行政策；管理员可以发布、更新、下线或删除知识文档，但所有远端写操作都必须经过身份校验和 LangGraph `interrupt()` 审批。
 
@@ -15,17 +15,33 @@ Safety Guard
 ├─ 不安全或门控异常 → END
 └─ 安全 → Query Router
           ├─ direct      普通对话，以及不支持的实时订单请求
-          ├─ knowledge   问题拆解 → Dense → 分数过滤 → Rerank → 条件级证据覆盖评估
+          ├─ knowledge   Requirement Analysis → 规则复杂度评分
+          │              ├─ simple  → Dense → 分数过滤 → Rerank
+          │              └─ complex → Dense + BM25 → Weighted RRF → Rerank
+          │                            ↓
+          │                       Requirement 级证据覆盖评估
           │              ├─ 全部覆盖 → 生成回答 → 事实核验
-          │              ├─ 部分覆盖 → 定向补检索 → 部分回答 → 事实核验
+          │              ├─ 部分覆盖 → 缺失 Requirement 定向改写 → 继承原策略补检索
+          │              │              → 完整/部分回答 → 事实核验
           │              └─ 完全无证据 → 明确拒答
           └─ admin       Role Check → Change Plan → interrupt() → Qdrant Mutation
 ```
 
 证据充足不再以“是否搜到文档”判断。系统先把问题拆成原子条件，再逐项检查证据能否
 直接支持、元数据是否仍有效、不同证据是否冲突。只有所有必需条件都得到支持时才生成
-完整回答；部分条件有证据时会保留可回答部分并明确说明缺口。生成后的事实声明还会再做
-一次证据核验，未通过时重写或安全终止。
+完整回答；部分条件有证据时，仅将缺失条件交给 LLM 改写成自包含检索 Query，并沿用
+原始 Query 的 Dense/Hybrid 策略补检索一次。仍有缺口时只回答已支持部分；完全无证据或
+政策互相冲突时安全拒答。生成后的事实声明还会再做一次证据核验，未通过时重写或终止。
+
+复杂度决策不额外调用 LLM。Requirement Analysis 完成语义理解后，系统按以下规则计分：
+
+- 多个 Requirement：`+2`
+- 至少两个显式 Constraint：`+1`
+- 包含“如果、同时、并且、而且、以及、但是、另外”：`+1`
+- Query 长度至少 40 个字符：`+1`
+
+总分至少 2 为 `complex`，否则为 `simple`。Hybrid 使用 Dense 权重 `0.6`、BM25 权重
+`0.4`、`k=60` 的 Weighted RRF；这些参数均可通过环境变量调整。
 
 关键代码：
 
@@ -57,6 +73,10 @@ GUARD_MODEL=qwen3-8b-c63b20bff226
 RAG_DENSE_SCORE_THRESHOLD=0.45
 RAG_TOP_K=4
 RAG_RERANK_ENABLED=true
+RAG_RRF_DENSE_WEIGHT=0.6
+RAG_RRF_BM25_WEIGHT=0.4
+RAG_RRF_K=60
+RAG_MAX_REWRITE_COUNT=1
 
 QDRANT_URL=https://你的-qdrant-地址:6333
 QDRANT_KEY=你的_Qdrant_Key
@@ -248,4 +268,5 @@ source: internal-policy-center
 git diff --check
 ```
 
-测试覆盖 Router、Dense/Rerank 候选处理、Metadata、路径隔离、无数据库审计、幂等、管理员权限、拒绝审批和修改参数后二次确认。
+测试覆盖 Router、规则复杂度评分、Dense/Hybrid 策略、Weighted RRF、Targeted Rewrite、
+Requirement 覆盖与冲突分支、Rerank 候选处理、Metadata、路径隔离、审计、幂等和管理员审批。

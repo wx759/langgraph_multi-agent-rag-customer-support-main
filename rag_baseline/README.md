@@ -75,4 +75,5 @@ Reranker 只改变候选顺序，无法找回 Top-10 之外的文档。因此需
 Dense Top-10 -> qwen3.8-max Listwise Reranker -> Top-2
 ```
 
-历史检索实验报告仍保留在 `reports/` 中用于对照，但 BM25 和 Hybrid 实现已从项目运行代码中移除。
+历史检索实验报告保留在 `reports/` 中用于对照。在线 Adaptive RAG 对 simple Query 使用
+Dense，对 complex Query 使用本地 BM25 与 Dense 的 Weighted RRF 融合，并在融合后执行 Rerank。

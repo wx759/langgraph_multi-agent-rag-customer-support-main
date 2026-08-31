@@ -12,7 +12,13 @@ os.environ["QDRANT_URL"] = "http://127.0.0.1:6333"
 
 from customer_support_chat.app.core.state import State
 from customer_support_chat.app.core.settings import chat_model_extra_body
-from customer_support_chat.app.graph import admin_confirm, after_safety_guard
+from customer_support_chat.app.graph import (
+    admin_confirm,
+    after_evidence,
+    after_safety_guard,
+    decide_retrieval_strategy,
+    targeted_rewrite,
+)
 from customer_support_chat.app.services.adaptive_rag import AdaptiveRAGService
 from customer_support_chat.app.services.knowledge_admin import KnowledgeAdminService, knowledge_admin_service
 from customer_support_chat.app.services.safety_guard import SafetyGuardService
@@ -119,6 +125,110 @@ class AdaptiveRAGServiceTest(unittest.TestCase):
             ["r2"],
         )
         self.assertEqual(query, "托运行李是多少")
+
+    def test_rule_complexity_prefers_requirement_count(self):
+        complexity, score = AdaptiveRAGService.rule_based_complexity(
+            "改签费是多少，而且还能退票吗",
+            [{"id": "r1"}, {"id": "r2"}],
+            {},
+        )
+        self.assertEqual((complexity, score), ("complex", 3))
+
+    def test_rule_complexity_keeps_single_short_question_simple(self):
+        complexity, score = AdaptiveRAGService.rule_based_complexity(
+            "国际航班改签费是多少？", [{"id": "r1"}], {"fare_class": "economy"}
+        )
+        self.assertEqual((complexity, score), ("simple", 0))
+
+    def test_decide_strategy_maps_complex_to_hybrid(self):
+        result = decide_retrieval_strategy({
+            "query": "改签费是多少，而且还能退票吗",
+            "requirements": [{"id": "r1"}, {"id": "r2"}],
+            "query_constraints": {},
+        })
+        self.assertEqual(result["query_complexity"], "complex")
+        self.assertEqual(result["retrieval_strategy"], "hybrid")
+
+    def test_weighted_rrf_combines_dense_and_bm25_ranks(self):
+        service = AdaptiveRAGService.__new__(AdaptiveRAGService)
+        service.settings = SimpleNamespace(
+            RAG_RRF_DENSE_WEIGHT=0.6, RAG_RRF_BM25_WEIGHT=0.4, RAG_RRF_K=60
+        )
+        first = {"document_id": "a", "version": "1", "chunk_index": 0, "score": 0.9}
+        second = {"document_id": "b", "version": "1", "chunk_index": 0, "score": 0.8}
+        fused = service._weighted_rrf([first, second], [second, first])
+        self.assertEqual([item["document_id"] for item in fused], ["a", "b"])
+        self.assertTrue(all("fusion_score" in item for item in fused))
+
+    def test_hybrid_retrieve_uses_both_retrievers(self):
+        service = AdaptiveRAGService.__new__(AdaptiveRAGService)
+        service.settings = SimpleNamespace(RAG_RERANK_ENABLED=False, RAG_TOP_K=4)
+        dense = [{"document_id": "a", "version": "1", "chunk_index": 0, "score": 0.9}]
+        bm25 = [{"document_id": "b", "version": "1", "chunk_index": 0, "score": 2.0}]
+        fused = dense + bm25
+        with (
+            patch.object(service, "_dense", return_value=dense) as dense_call,
+            patch.object(service, "_bm25", return_value=bm25) as bm25_call,
+            patch.object(service, "_weighted_rrf", return_value=fused) as rrf_call,
+        ):
+            strategy, documents = service.retrieve("问题", "flight", "hybrid")
+        self.assertEqual(strategy, "hybrid")
+        self.assertEqual(len(documents), 2)
+        dense_call.assert_called_once_with("问题", "flight")
+        bm25_call.assert_called_once_with("问题", "flight")
+        rrf_call.assert_called_once_with(dense, bm25)
+
+    def test_targeted_rewrite_calls_llm_only_for_missing_requirement(self):
+        state = {
+            "query": "随身和托运行李分别是多少？",
+            "requirements": [
+                {"id": "r1", "question": "随身行李是多少"},
+                {"id": "r2", "question": "托运行李是多少"},
+            ],
+            "missing_requirements": ["r2"],
+            "query_constraints": {"route": "international"},
+            "route_decision": {"domain": "flight"},
+            "rewrite_count": 0,
+        }
+        with patch.object(
+            AdaptiveRAGService,
+            "rewrite_requirement",
+            return_value="国际航班托运行李免费额度是多少",
+        ) as rewrite:
+            result = targeted_rewrite(state)
+        self.assertEqual(result["targeted_queries"], ["国际航班托运行李免费额度是多少"])
+        self.assertEqual(result["rewrite_count"], 1)
+        self.assertEqual(rewrite.call_count, 1)
+
+    def test_all_unsupported_refuses_without_rewrite(self):
+        result = after_evidence({
+            "evidence_sufficient": False,
+            "supported_requirements": [],
+            "missing_requirements": ["r1"],
+            "rewrite_count": 0,
+            "evidence_assessment": {"requirements": [], "contradictions": []},
+        })
+        self.assertEqual(result, "insufficient_evidence")
+
+    def test_contradiction_has_dedicated_route(self):
+        result = after_evidence({
+            "evidence_sufficient": False,
+            "supported_requirements": ["r1"],
+            "missing_requirements": ["r2"],
+            "rewrite_count": 0,
+            "evidence_assessment": {"requirements": [], "contradictions": ["费用冲突"]},
+        })
+        self.assertEqual(result, "evidence_conflict")
+
+    def test_invalid_evidence_metadata_is_not_answered(self):
+        result = after_evidence({
+            "evidence_sufficient": False,
+            "supported_requirements": ["r1"],
+            "missing_requirements": [],
+            "rewrite_count": 0,
+            "evidence_assessment": {"metadata_valid": False, "requirements": [], "contradictions": []},
+        })
+        self.assertEqual(result, "insufficient_evidence")
 
     def test_baggage_policy_is_part_of_flight_domain(self):
         self.assertTrue(AdaptiveRAGService._domain_matches("baggage_policy", "flight"))
